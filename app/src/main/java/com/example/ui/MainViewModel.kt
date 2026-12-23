@@ -112,9 +112,10 @@ class MainViewModel(
     appContext: Context,
 ) : ViewModel() {
 
+    private val appCtx = appContext.applicationContext
     private val cortex = CortexAiEngine()
     private val soundEngine = SoundEngine()
-    private val voiceEngine = VoiceEngine(appContext.applicationContext)
+    private val voiceEngine = VoiceEngine(appCtx)
 
     val voiceStatus: StateFlow<VoiceStatus> = voiceEngine.status
 
@@ -389,7 +390,17 @@ class MainViewModel(
                         correlationId = corrId,
                     )
                     val reply = if (created.isSuccess) "Task queued: ${fast.title}." else "Could not save task."
-                    repository.addMessage("ASSISTANT", reply, "FAST", "deterministic-router", 18L, "CHECKLIST", "Task Queued", fast.title)
+                    repository.addMessage(
+                        role = "ASSISTANT",
+                        text = reply,
+                        routingPath = "FAST",
+                        modelName = "deterministic-router",
+                        latencyMs = 18L,
+                        cardType = if (created.isSuccess) "CHECKLIST" else "NONE",
+                        cardTitle = if (created.isSuccess) "Task Queued" else "",
+                        cardSubtitle = if (created.isSuccess) "Added to Tasks" else "",
+                        cardItems = if (created.isSuccess) listOf(fast.title) else emptyList(),
+                    )
                     repository.logAudit("FAST_COMMAND", "Create task", "ALLOWED", "ADD_TASK", fast.title, if (created.isSuccess) "Verified" else "Failed", correlationId = corrId)
                     _transient.value = _transient.value.copy(coreState = OpticalCoreState.VERIFIED)
                     soundEngine.play(SoundCue.VERIFIED_OK, profile.soundEnabled, presence)
@@ -425,6 +436,69 @@ class MainViewModel(
                     voiceEngine.speak(reply, profile.voiceEnabled, presence, lang, currentPronunciations())
                     return@launch
                 }
+                is FastCommandResult.YouTubeSearch -> {
+                    val startMs = System.currentTimeMillis()
+                    repository.addMessage("USER", input, "FAST")
+                    val res = ControlActionEngine.openYouTubeSearch(appCtx, fast.query)
+                    val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                    repository.addMessage("ASSISTANT", res.evidence, "FAST", "deterministic-intent", elapsed)
+                    repository.recordTelemetry("CONTROL", "YOUTUBE_SEARCH", elapsed, if (res.succeeded) "OK" else "ERROR")
+                    repository.logAudit(
+                        "FAST_COMMAND", "YouTube search: ${fast.query}",
+                        if (GuardianBus.emergencyHalted.value) PermissionDecision.BLOCKED_BY_MODE.name else PermissionDecision.ALLOWED.name,
+                        "YOUTUBE_SEARCH", res.target, if (res.succeeded) "Opened" else "Failed", res.evidence, corrId,
+                    )
+                    _transient.value = _transient.value.copy(
+                        coreState = if (res.succeeded) OpticalCoreState.VERIFIED else OpticalCoreState.WARNING,
+                        statusBanner = if (res.succeeded) res.evidence else null,
+                        errorBanner = if (!res.succeeded) res.evidence else null,
+                    )
+                    soundEngine.play(if (res.succeeded) SoundCue.VERIFIED_OK else SoundCue.ERROR_TONE, profile.soundEnabled, presence)
+                    voiceEngine.speak(res.evidence, profile.voiceEnabled, presence, lang, currentPronunciations())
+                    return@launch
+                }
+                is FastCommandResult.GoogleSearch -> {
+                    val startMs = System.currentTimeMillis()
+                    repository.addMessage("USER", input, "FAST")
+                    val res = ControlActionEngine.openGoogleSearch(appCtx, fast.query)
+                    val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                    repository.addMessage("ASSISTANT", res.evidence, "FAST", "deterministic-intent", elapsed)
+                    repository.recordTelemetry("CONTROL", "GOOGLE_SEARCH", elapsed, if (res.succeeded) "OK" else "ERROR")
+                    repository.logAudit(
+                        "FAST_COMMAND", "Google search: ${fast.query}",
+                        if (GuardianBus.emergencyHalted.value) PermissionDecision.BLOCKED_BY_MODE.name else PermissionDecision.ALLOWED.name,
+                        "GOOGLE_SEARCH", res.target, if (res.succeeded) "Opened" else "Failed", res.evidence, corrId,
+                    )
+                    _transient.value = _transient.value.copy(
+                        coreState = if (res.succeeded) OpticalCoreState.VERIFIED else OpticalCoreState.WARNING,
+                        statusBanner = if (res.succeeded) res.evidence else null,
+                        errorBanner = if (!res.succeeded) res.evidence else null,
+                    )
+                    soundEngine.play(if (res.succeeded) SoundCue.VERIFIED_OK else SoundCue.ERROR_TONE, profile.soundEnabled, presence)
+                    voiceEngine.speak(res.evidence, profile.voiceEnabled, presence, lang, currentPronunciations())
+                    return@launch
+                }
+                is FastCommandResult.OpenApp -> {
+                    val startMs = System.currentTimeMillis()
+                    repository.addMessage("USER", input, "FAST")
+                    val res = ControlActionEngine.openInstalledApp(appCtx, fast.appName)
+                    val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                    repository.addMessage("ASSISTANT", res.evidence, "FAST", "deterministic-intent", elapsed)
+                    repository.recordTelemetry("CONTROL", "OPEN_APP", elapsed, if (res.succeeded) "OK" else "ERROR")
+                    repository.logAudit(
+                        "FAST_COMMAND", "Open app: ${fast.appName}",
+                        if (GuardianBus.emergencyHalted.value) PermissionDecision.BLOCKED_BY_MODE.name else PermissionDecision.ALLOWED.name,
+                        "OPEN_APP", res.target, if (res.succeeded) "Opened" else "Failed", res.evidence, corrId,
+                    )
+                    _transient.value = _transient.value.copy(
+                        coreState = if (res.succeeded) OpticalCoreState.VERIFIED else OpticalCoreState.WARNING,
+                        statusBanner = if (res.succeeded) res.evidence else null,
+                        errorBanner = if (!res.succeeded) res.evidence else null,
+                    )
+                    soundEngine.play(if (res.succeeded) SoundCue.VERIFIED_OK else SoundCue.ERROR_TONE, profile.soundEnabled, presence)
+                    voiceEngine.speak(res.evidence, profile.voiceEnabled, presence, lang, currentPronunciations())
+                    return@launch
+                }
                 FastCommandResult.NotFastPath -> Unit
             }
 
@@ -458,11 +532,12 @@ class MainViewModel(
                     cardItems = reply.cardItems,
                 )
                 repository.incrementTelemetry(reply.isDeepPath)
+                val fallbackNote = reply.fallbackReason
                 repository.recordTelemetry(
                     stage = if (reply.isDeepPath) "DEEP" else "FAST",
                     modelName = reply.modelUsed,
                     latencyMs = reply.latencyMs,
-                    outcome = if (reply.modelUsed == "gemini-3.5-flash-lite" && forceDeep) "FALLBACK" else "OK",
+                    outcome = if (fallbackNote != null) "FALLBACK" else "OK",
                 )
                 repository.logAudit(
                     trigger = "CORTEX_QUERY",
@@ -470,16 +545,23 @@ class MainViewModel(
                     permissionDecision = PermissionDecision.ALLOWED.name,
                     operation = "GEMINI_INFERENCE",
                     target = reply.modelUsed,
-                    result = "Completed in ${reply.latencyMs}ms",
-                    verificationEvidence = "Structured JSON validated",
+                    result = if (fallbackNote != null) "Fallback in ${reply.latencyMs}ms" else "Completed in ${reply.latencyMs}ms",
+                    verificationEvidence = fallbackNote ?: "Structured JSON validated",
                     correlationId = corrId,
                 )
                 _transient.value = _transient.value.copy(
                     aiBusy = false,
-                    coreState = OpticalCoreState.VERIFIED,
+                    coreState = if (fallbackNote != null) OpticalCoreState.WARNING else OpticalCoreState.VERIFIED,
                     lastLatencyMs = reply.latencyMs,
                     lastModelUsed = reply.modelUsed,
                     lastSuggestedTask = reply.suggestedTaskTitle,
+                    aiStatusText = if (fallbackNote != null) {
+                        "Fallback · ${reply.modelUsed} (${reply.latencyMs}ms)"
+                    } else {
+                        "Online · ${reply.modelUsed} (${reply.latencyMs}ms)"
+                    },
+                    aiError = fallbackNote,
+                    statusBanner = if (fallbackNote != null) "Answered by fallback (${reply.modelUsed}): $fallbackNote" else null,
                 )
                 soundEngine.play(SoundCue.VERIFIED_OK, profile.soundEnabled, presence)
                 voiceEngine.speak(reply.replyText, profile.voiceEnabled, presence, lang, currentPronunciations())
@@ -562,22 +644,36 @@ class MainViewModel(
                     cardItems = reply.cardItems,
                 )
                 repository.incrementTelemetry(reply.isDeepPath)
+                val fallbackNote = reply.fallbackReason
+                repository.recordTelemetry(
+                    stage = if (reply.isDeepPath) "DEEP" else "FAST",
+                    modelName = reply.modelUsed,
+                    latencyMs = reply.latencyMs,
+                    outcome = if (fallbackNote != null) "FALLBACK" else "OK",
+                )
                 repository.logAudit(
                     trigger = "DAILY_PLAN",
                     objective = "Build realistic schedule protecting personal window",
                     permissionDecision = PermissionDecision.ALLOWED.name,
                     operation = "GEMINI_PLANNER",
                     target = reply.modelUsed,
-                    result = "Completed in ${reply.latencyMs}ms",
-                    verificationEvidence = "Protected window: ${profile.personalTime}",
+                    result = if (fallbackNote != null) "Fallback in ${reply.latencyMs}ms" else "Completed in ${reply.latencyMs}ms",
+                    verificationEvidence = fallbackNote ?: "Protected window: ${profile.personalTime}",
                     correlationId = corrId,
                 )
                 _transient.value = _transient.value.copy(
                     aiBusy = false,
-                    coreState = OpticalCoreState.VERIFIED,
+                    coreState = if (fallbackNote != null) OpticalCoreState.WARNING else OpticalCoreState.VERIFIED,
                     lastLatencyMs = reply.latencyMs,
                     lastModelUsed = reply.modelUsed,
                     lastSuggestedTask = reply.suggestedTaskTitle,
+                    aiStatusText = if (fallbackNote != null) {
+                        "Fallback · ${reply.modelUsed} (${reply.latencyMs}ms)"
+                    } else {
+                        "Online · ${reply.modelUsed} (${reply.latencyMs}ms)"
+                    },
+                    aiError = fallbackNote,
+                    statusBanner = if (fallbackNote != null) "Answered by fallback (${reply.modelUsed}): $fallbackNote" else null,
                 )
                 soundEngine.play(SoundCue.VERIFIED_OK, profile.soundEnabled, presence)
                 voiceEngine.speak(reply.replyText, profile.voiceEnabled, presence, lang, currentPronunciations())
@@ -632,22 +728,36 @@ class MainViewModel(
                     cardItems = reply.cardItems,
                 )
                 repository.incrementTelemetry(reply.isDeepPath)
+                val fallbackNote = reply.fallbackReason
+                repository.recordTelemetry(
+                    stage = "VISION",
+                    modelName = reply.modelUsed,
+                    latencyMs = reply.latencyMs,
+                    outcome = if (fallbackNote != null) "FALLBACK" else "OK",
+                )
                 repository.logAudit(
                     trigger = "VISION_ANALYSIS",
                     objective = promptLabel.take(140),
                     permissionDecision = PermissionDecision.ALLOWED.name,
                     operation = "GEMINI_VISION",
                     target = reply.modelUsed,
-                    result = "Completed in ${reply.latencyMs}ms",
-                    verificationEvidence = "Zero-permission Photo Picker input",
+                    result = if (fallbackNote != null) "Fallback in ${reply.latencyMs}ms" else "Completed in ${reply.latencyMs}ms",
+                    verificationEvidence = fallbackNote ?: "Zero-permission Photo Picker input",
                     correlationId = corrId,
                 )
                 _transient.value = _transient.value.copy(
                     aiBusy = false,
-                    coreState = OpticalCoreState.VERIFIED,
+                    coreState = if (fallbackNote != null) OpticalCoreState.WARNING else OpticalCoreState.VERIFIED,
                     lastLatencyMs = reply.latencyMs,
                     lastModelUsed = reply.modelUsed,
                     lastSuggestedTask = reply.suggestedTaskTitle,
+                    aiStatusText = if (fallbackNote != null) {
+                        "Fallback · ${reply.modelUsed} (${reply.latencyMs}ms)"
+                    } else {
+                        "Online · ${reply.modelUsed} (${reply.latencyMs}ms)"
+                    },
+                    aiError = fallbackNote,
+                    statusBanner = if (fallbackNote != null) "Answered by fallback (${reply.modelUsed}): $fallbackNote" else null,
                 )
                 soundEngine.play(SoundCue.VERIFIED_OK, profile.soundEnabled, presence)
                 voiceEngine.speak(reply.replyText, profile.voiceEnabled, presence, lang, currentPronunciations())

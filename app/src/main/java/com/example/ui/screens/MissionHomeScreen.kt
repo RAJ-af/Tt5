@@ -642,7 +642,11 @@ private fun ConversationItem(
                 )
             }
         }
-        AnimatedVisibility(visible = !isUser && message.cardType.isNotBlank() && message.cardType != "NONE") {
+        val hasVisibleCard = !isUser &&
+            message.cardType.isNotBlank() &&
+            message.cardType != "NONE" &&
+            !(message.cardType == "CHECKLIST" && message.cardItems.none { it.isNotBlank() })
+        AnimatedVisibility(visible = hasVisibleCard) {
             Column {
                 Spacer(Modifier.height(6.dp))
                 AdaptiveVisualCard(

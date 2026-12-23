@@ -298,14 +298,66 @@ sealed interface FastCommandResult {
     data class SummarizeStatus(val topic: String) : FastCommandResult
     data class ToggleTheme(val dark: Boolean) : FastCommandResult
     data class OpenDestination(val index: Int, val label: String) : FastCommandResult
+    data class YouTubeSearch(val query: String) : FastCommandResult
+    data class GoogleSearch(val query: String) : FastCommandResult
+    data class OpenApp(val appName: String) : FastCommandResult
     data object NotFastPath : FastCommandResult
 }
 
 object FastPathRouter {
+    private val youtubeSearchRegexes = listOf(
+        // English: "open youtube and search X", "go to youtube search X", "launch youtube and search for X"
+        Regex("^(?:open|launch|go\\s+to)\\s+(?:youtube|yt)(?:\\s+app)?(?:\\s+and|\\s*,)?\\s+(?:search|find|look\\s+up|play)(?:\\s+for)?\\s+(.+)$", RegexOption.IGNORE_CASE),
+        // English: "search X on youtube", "search on youtube for X", "search youtube for X", "find X on youtube", "play X on youtube"
+        Regex("^(?:search|find|look\\s+up|play)\\s+(?:(?:on|in)\\s+)?(?:youtube|yt)(?:\\s+for)?\\s+(.+)$", RegexOption.IGNORE_CASE),
+        Regex("^(?:search|find|look\\s+up|play)(?:\\s+for)?\\s+(.+?)\\s+(?:on|in|pe|par|me|mein)\\s+(?:youtube|yt)$", RegexOption.IGNORE_CASE),
+        // English short: "youtube search X", "yt search X"
+        Regex("^(?:youtube|yt)\\s+(?:search|find|play)(?:\\s+for)?\\s+(.+)$", RegexOption.IGNORE_CASE),
+        // Hinglish: "youtube kholo aur X search karo", "youtube open karo aur X dhundo", "youtube open karke X search karo"
+        Regex("^(?:youtube|yt)\\s+(?:kholo|open\\s+karo|open\\s+karke|chalu\\s+karo|khol\\s+ke)(?:\\s+(?:aur|and))?\\s+(.+?)\\s*(?:search\\s*karo|search\\s*kr|dhundo|dhoondo|dhundho|search|chalao|lagao|dekho)?$", RegexOption.IGNORE_CASE),
+        // Hinglish: "youtube pe/par/me/mein X search karo / dhundo / chalao / lagao"
+        Regex("^(?:youtube|yt)\\s+(?:pe|par|me|mein)\\s+(.+?)\\s+(?:search\\s*karo|search\\s*kr|search\\s*kar\\s*do|dhundo|dhoondo|dhundho|chalao|lagao|dekho|search)$", RegexOption.IGNORE_CASE),
+        // Hinglish reversed: "X youtube pe search karo / dhundo / chalao"
+        Regex("^(.+?)\\s+(?:ko\\s+)?(?:youtube|yt)\\s+(?:pe|par|me|mein)\\s+(?:search\\s*karo|search\\s*kr|search\\s*kar\\s*do|dhundo|dhoondo|dhundho|chalao|lagao|dekho|search)$", RegexOption.IGNORE_CASE),
+    )
+
+    private val googleSearchRegexes = listOf(
+        // English: "open google and search X", "open browser and search X", "open chrome and search X"
+        Regex("^(?:open|launch|go\\s+to)\\s+(?:google|chrome|browser)(?:\\s+and|\\s*,)?\\s+(?:search|find|look\\s+up)(?:\\s+for)?\\s+(.+)$", RegexOption.IGNORE_CASE),
+        // English: "search google for X", "search on google for X", "google search X", "web search X"
+        Regex("^(?:search|find|look\\s+up)\\s+(?:(?:on|in)\\s+)?(?:google|the\\s+web|web)(?:\\s+for)?\\s+(.+)$", RegexOption.IGNORE_CASE),
+        Regex("^(?:search|find|look\\s+up)(?:\\s+for)?\\s+(.+?)\\s+(?:on|in|pe|par|me|mein)\\s+(?:google|chrome|browser|the\\s+web|web)$", RegexOption.IGNORE_CASE),
+        Regex("^(?:google|web)\\s+search(?:\\s+for)?\\s+(.+)$", RegexOption.IGNORE_CASE),
+        // Hinglish: "google kholo aur X search karo", "chrome kholo aur X search karo"
+        Regex("^(?:google|chrome|browser)\\s+(?:kholo|open\\s+karo|open\\s+karke|chalu\\s+karo|khol\\s+ke)(?:\\s+(?:aur|and))?\\s+(.+?)\\s*(?:search\\s*karo|search\\s*kr|dhundo|dhoondo|dhundho|search|dekho)?$", RegexOption.IGNORE_CASE),
+        // Hinglish: "google pe/par/me/mein X search karo / dhundo"
+        Regex("^(?:google|chrome|browser)\\s+(?:pe|par|me|mein)\\s+(.+?)\\s+(?:search\\s*karo|search\\s*kr|search\\s*kar\\s*do|dhundo|dhoondo|dhundho|dekho|search)$", RegexOption.IGNORE_CASE),
+        // Hinglish reversed: "X google pe search karo / dhundo"
+        Regex("^(.+?)\\s+(?:ko\\s+)?(?:google|chrome|browser)\\s+(?:pe|par|me|mein)\\s+(?:search\\s*karo|search\\s*kr|search\\s*kar\\s*do|dhundo|dhoondo|dhundho|dekho|search)$", RegexOption.IGNORE_CASE),
+    )
+
+    private val openAppRegexes = listOf(
+        // English: "open Spotify", "launch WhatsApp", "start Calculator"
+        Regex("^(?:open|launch|start)\\s+(.+)$", RegexOption.IGNORE_CASE),
+        // Hinglish: "WhatsApp kholo", "YouTube open karo", "Spotify chalu karo", "Chrome chalao"
+        Regex("^(.+?)\\s+(?:kholo|khol\\s+do|open\\s+karo|open\\s+kr|open\\s+kar\\s+do|chalu\\s+karo|launch\\s+karo|start\\s+karo)$", RegexOption.IGNORE_CASE),
+    )
+
+    private val nonAppTokens = setOf(
+        "task", "tasks", "mode", "plan", "summary", "report", "analysis",
+        "email", "reply", "script", "deal", "sponsor", "sponsors", "idea",
+        "ideas", "list", "note", "notes", "it", "this", "that", "my", "a",
+        "the", "new", "door", "window", "discussion", "conversation", "chat",
+    )
+
     fun classify(input: String): FastCommandResult {
-        val raw = input.trim()
+        val raw = input.trim().trimEnd('.', '!', '?')
         val lower = raw.lowercase(Locale.ROOT)
         if (raw.isBlank()) return FastCommandResult.NotFastPath
+
+        // 1. Compound search commands (must run before generic "open <app>")
+        extractQuery(raw, youtubeSearchRegexes)?.let { return FastCommandResult.YouTubeSearch(it) }
+        extractQuery(raw, googleSearchRegexes)?.let { return FastCommandResult.GoogleSearch(it) }
 
         return when {
             lower in listOf("recording mode", "start recording", "i'm recording", "quiet for recording") ->
@@ -341,8 +393,48 @@ object FastPathRouter {
                 FastCommandResult.SummarizeStatus("daily")
             lower in listOf("disable discipline", "focus off") ->
                 FastCommandResult.SwitchDiscipline(DisciplineMode.DISABLED)
-            else -> FastCommandResult.NotFastPath
+            else -> extractAppName(raw)?.let { FastCommandResult.OpenApp(it) } ?: FastCommandResult.NotFastPath
         }
+    }
+
+    private fun extractQuery(raw: String, patterns: List<Regex>): String? {
+        for (regex in patterns) {
+            val match = regex.matchEntire(raw) ?: continue
+            val cleaned = cleanSearchQuery(match.groupValues[1])
+            if (cleaned.isNotBlank()) return cleaned
+        }
+        return null
+    }
+
+    private fun cleanSearchQuery(rawQuery: String): String =
+        rawQuery.trim()
+            .removePrefix("for ").removePrefix("For ")
+            .removePrefix("about ").removePrefix("About ")
+            .removePrefix("aur ").removePrefix("Aur ")
+            .removeSuffix(" please").removeSuffix(" Please")
+            .removeSuffix(" pls").removeSuffix(" yaar").removeSuffix(" bhai")
+            .removeSuffix(" karo").removeSuffix(" kr").removeSuffix(" kar do")
+            .trim()
+            .trim('"', '\'', '“', '”', '‘', '’')
+
+    private fun extractAppName(raw: String): String? {
+        for (regex in openAppRegexes) {
+            val match = regex.matchEntire(raw) ?: continue
+            val candidate = match.groupValues[1]
+                .trim()
+                .removeSuffix(" app").removeSuffix(" App")
+                .removeSuffix(" please").removeSuffix(" Please")
+                .removeSuffix(" pls").removeSuffix(" yaar").removeSuffix(" bhai")
+                .removePrefix("the ").removePrefix("The ")
+                .trim()
+            val words = candidate.split(Regex("\\s+")).filter { it.isNotBlank() }
+            if (words.isEmpty() || words.size > 4 || candidate.length !in 2..32) continue
+            val lowerWords = words.map { it.lowercase(Locale.ROOT) }
+            if (lowerWords.any { it in nonAppTokens }) continue
+            if (lowerWords.any { it == "and" || it == "aur" || it == "search" || it == "dhundo" }) continue
+            return candidate
+        }
+        return null
     }
 
     fun isDeepReasoningPrompt(input: String): Boolean {

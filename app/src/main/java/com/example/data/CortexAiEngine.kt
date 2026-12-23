@@ -22,8 +22,8 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
 private const val TAG = "CortexAiEngine"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 10_000L
+private const val FALLBACK_TIMEOUT_MS = 20_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -49,6 +49,7 @@ data class CortexReply(
     val modelUsed: String,
     val isDeepPath: Boolean,
     val latencyMs: Long,
+    val fallbackReason: String? = null,
 )
 
 data class VideoConceptResult(
@@ -213,12 +214,26 @@ class CortexAiEngine {
         return false
     }
 
+    private data class FallbackStreamResult(
+        val text: String,
+        val modelUsed: String,
+        val fallbackReason: String? = null,
+    )
+
+    private fun describeFailure(e: Exception): String = when (e) {
+        is TimeoutCancellationException -> "gemini-4-hydrogen timed out after ${PRIMARY_TIMEOUT_MS / 1000}s"
+        else -> {
+            val detail = e.localizedMessage?.trim().orEmpty().take(180)
+            if (detail.isNotBlank()) "${e::class.simpleName}: $detail" else "${e::class.simpleName}"
+        }
+    }
+
     private suspend fun streamJsonWithFallback(
         primary: GenerativeModel,
         fallback: GenerativeModel,
         prompt: String,
         preferLiteDirectly: Boolean = false,
-    ): Pair<String, String> {
+    ): FallbackStreamResult {
         suspend fun runModel(model: GenerativeModel, timeoutMs: Long): String =
             withTimeout(timeoutMs) {
                 val buf = StringBuilder()
@@ -229,21 +244,34 @@ class CortexAiEngine {
             }
 
         if (preferLiteDirectly) {
-            return runModel(fallback, FALLBACK_TIMEOUT_MS) to "gemini-3.5-flash-lite"
+            return FallbackStreamResult(
+                text = runModel(fallback, FALLBACK_TIMEOUT_MS),
+                modelUsed = "gemini-3.5-flash-lite",
+            )
         }
 
+        val reason: String
         try {
-            return runModel(primary, PRIMARY_TIMEOUT_MS) to "gemini-4-hydrogen"
+            return FallbackStreamResult(
+                text = runModel(primary, PRIMARY_TIMEOUT_MS),
+                modelUsed = "gemini-4-hydrogen",
+            )
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out; failing over to gemini-3.5-flash-lite", e)
+            reason = describeFailure(e)
+            Log.w(TAG, "Primary model timed out; failing over to gemini-3.5-flash-lite: $reason", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (!isTransientFailure(e)) throw e
-            Log.w(TAG, "Primary model transient error; failing over to gemini-3.5-flash-lite", e)
+            reason = describeFailure(e)
+            Log.w(TAG, "Primary model transient error; failing over to gemini-3.5-flash-lite: $reason", e)
         }
-        return runModel(fallback, FALLBACK_TIMEOUT_MS) to "gemini-3.5-flash-lite"
+        return FallbackStreamResult(
+            text = runModel(fallback, FALLBACK_TIMEOUT_MS),
+            modelUsed = "gemini-3.5-flash-lite",
+            fallbackReason = reason,
+        )
     }
 
     data class ModelConnectivityResult(
@@ -361,12 +389,14 @@ class CortexAiEngine {
             Return JSON strictly matching the schema. Include an adaptive visual card when facts, timeline, sponsor details, comparisons, checklists, or risks help readability.
         """.trimIndent()
 
-        val (raw, modelUsed) = streamJsonWithFallback(
+        val streamRes = streamJsonWithFallback(
             primary = primaryAssistantModel,
             fallback = fallbackAssistantModel,
             prompt = prompt,
             preferLiteDirectly = !forceDeep && userPrompt.length < 40,
         )
+        val raw = streamRes.text
+        val modelUsed = streamRes.modelUsed
         val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
         if (raw.isBlank()) throw IllegalStateException("Model returned an empty response.")
 
@@ -390,6 +420,7 @@ class CortexAiEngine {
             modelUsed = modelUsed,
             isDeepPath = modelUsed == "gemini-4-hydrogen" || forceDeep,
             latencyMs = elapsed,
+            fallbackReason = streamRes.fallbackReason,
         )
     }
 
@@ -406,7 +437,9 @@ class CortexAiEngine {
             Existing pipeline titles to avoid duplicating: ${existingTitles.take(10).joinToString("; ")}
         """.trimIndent()
 
-        val (raw, modelUsed) = streamJsonWithFallback(primaryConceptModel, fallbackConceptModel, prompt)
+        val streamRes = streamJsonWithFallback(primaryConceptModel, fallbackConceptModel, prompt)
+        val raw = streamRes.text
+        val modelUsed = streamRes.modelUsed
         val json = JSONObject(raw)
         val arr = json.optJSONArray("concepts") ?: return emptyList<VideoConceptResult>() to modelUsed
         val results = buildList {
@@ -438,7 +471,9 @@ class CortexAiEngine {
             </untrusted_data>
         """.trimIndent()
 
-        val (raw, modelUsed) = streamJsonWithFallback(primarySponsorModel, fallbackSponsorModel, prompt)
+        val streamRes = streamJsonWithFallback(primarySponsorModel, fallbackSponsorModel, prompt)
+        val raw = streamRes.text
+        val modelUsed = streamRes.modelUsed
         val json = JSONObject(raw)
         return SponsorAnalysisResult(
             brand = json.optString("brand", "Unknown Brand").ifBlank { "Unknown Brand" },
@@ -462,7 +497,9 @@ class CortexAiEngine {
             </untrusted_data>
         """.trimIndent()
 
-        val (raw, modelUsed) = streamJsonWithFallback(primaryMemoryModel, fallbackMemoryModel, prompt)
+        val streamRes = streamJsonWithFallback(primaryMemoryModel, fallbackMemoryModel, prompt)
+        val raw = streamRes.text
+        val modelUsed = streamRes.modelUsed
         val json = JSONObject(raw)
         val arr = json.optJSONArray("items") ?: return emptyList<ExtractedMemoryResult>() to modelUsed
         val results = buildList {
@@ -504,11 +541,13 @@ class CortexAiEngine {
                 """.trimIndent()
             )
         }
-        val (raw, modelUsed) = streamContentWithFallback(
+        val streamRes = streamContentWithFallback(
             primary = primaryAssistantModel,
             fallback = fallbackAssistantModel,
             promptContent = promptContent,
         )
+        val raw = streamRes.text
+        val modelUsed = streamRes.modelUsed
         val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
         if (raw.isBlank()) throw IllegalStateException("Vision model returned an empty response.")
         val json = JSONObject(raw)
@@ -531,6 +570,7 @@ class CortexAiEngine {
             modelUsed = modelUsed,
             isDeepPath = modelUsed == "gemini-4-hydrogen",
             latencyMs = elapsed,
+            fallbackReason = streamRes.fallbackReason,
         )
     }
 
@@ -551,11 +591,13 @@ class CortexAiEngine {
             $contextSummary
         """.trimIndent()
 
-        val (raw, modelUsed) = streamJsonWithFallback(
+        val streamRes = streamJsonWithFallback(
             primary = primaryAssistantModel,
             fallback = fallbackAssistantModel,
             prompt = prompt,
         )
+        val raw = streamRes.text
+        val modelUsed = streamRes.modelUsed
         val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
         if (raw.isBlank()) throw IllegalStateException("Planner returned an empty response.")
         val json = JSONObject(raw)
@@ -578,6 +620,7 @@ class CortexAiEngine {
             modelUsed = modelUsed,
             isDeepPath = modelUsed == "gemini-4-hydrogen",
             latencyMs = elapsed,
+            fallbackReason = streamRes.fallbackReason,
         )
     }
 
@@ -585,7 +628,7 @@ class CortexAiEngine {
         primary: GenerativeModel,
         fallback: GenerativeModel,
         promptContent: Content,
-    ): Pair<String, String> {
+    ): FallbackStreamResult {
         suspend fun run(model: GenerativeModel, timeoutMs: Long): String =
             withTimeout(timeoutMs) {
                 val buf = StringBuilder()
@@ -595,17 +638,27 @@ class CortexAiEngine {
                 buf.toString()
             }
 
+        val reason: String
         try {
-            return run(primary, PRIMARY_TIMEOUT_MS) to "gemini-4-hydrogen"
+            return FallbackStreamResult(
+                text = run(primary, PRIMARY_TIMEOUT_MS),
+                modelUsed = "gemini-4-hydrogen",
+            )
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary vision model timed out; failing over to gemini-3.5-flash-lite", e)
+            reason = describeFailure(e)
+            Log.w(TAG, "Primary vision model timed out; failing over to gemini-3.5-flash-lite: $reason", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (!isTransientFailure(e)) throw e
-            Log.w(TAG, "Primary vision model transient error; failing over to gemini-3.5-flash-lite", e)
+            reason = describeFailure(e)
+            Log.w(TAG, "Primary vision model transient error; failing over to gemini-3.5-flash-lite: $reason", e)
         }
-        return run(fallback, FALLBACK_TIMEOUT_MS) to "gemini-3.5-flash-lite"
+        return FallbackStreamResult(
+            text = run(fallback, FALLBACK_TIMEOUT_MS),
+            modelUsed = "gemini-3.5-flash-lite",
+            fallbackReason = reason,
+        )
     }
 }

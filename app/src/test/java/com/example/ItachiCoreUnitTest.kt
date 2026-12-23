@@ -61,6 +61,69 @@ class ItachiCoreUnitTest {
     }
 
     @Test
+    fun fastPathRouter_routesYouTubeGoogleAndAppsInEnglishAndHinglish() {
+        // YouTube search (English + Hinglish)
+        assertEquals(
+            FastCommandResult.YouTubeSearch("Kotlin Compose"),
+            FastPathRouter.classify("open YouTube and search Kotlin Compose"),
+        )
+        assertEquals(
+            FastCommandResult.YouTubeSearch("lofi beats"),
+            FastPathRouter.classify("youtube kholo aur lofi beats search karo"),
+        )
+        assertEquals(
+            FastCommandResult.YouTubeSearch("M4 review"),
+            FastPathRouter.classify("youtube pe M4 review dhundo"),
+        )
+        assertEquals(
+            FastCommandResult.YouTubeSearch("AI news"),
+            FastPathRouter.classify("AI news youtube par search karo"),
+        )
+
+        // Google search (English + Hinglish)
+        assertEquals(
+            FastCommandResult.GoogleSearch("Android Studio download"),
+            FastPathRouter.classify("open Google and search Android Studio download"),
+        )
+        assertEquals(
+            FastCommandResult.GoogleSearch("weather Delhi"),
+            FastPathRouter.classify("google pe weather Delhi search karo"),
+        )
+        assertEquals(
+            FastCommandResult.GoogleSearch("latest Pixel specs"),
+            FastPathRouter.classify("search Google for latest Pixel specs"),
+        )
+
+        // Installed apps (English + Hinglish)
+        assertEquals(
+            FastCommandResult.OpenApp("Spotify"),
+            FastPathRouter.classify("open Spotify"),
+        )
+        assertEquals(
+            FastCommandResult.OpenApp("WhatsApp"),
+            FastPathRouter.classify("WhatsApp kholo"),
+        )
+        assertEquals(
+            FastCommandResult.OpenApp("YouTube"),
+            FastPathRouter.classify("open YouTube"),
+        )
+
+        // Internal routes & normal AI prompts stay unaffected
+        assertEquals(
+            FastCommandResult.OpenDestination(1, "Studio"),
+            FastPathRouter.classify("open studio"),
+        )
+        assertEquals(
+            FastCommandResult.NotFastPath,
+            FastPathRouter.classify("open a discussion about sponsor pricing"),
+        )
+        assertEquals(
+            FastCommandResult.NotFastPath,
+            FastPathRouter.classify("search my memories for sponsor deadline"),
+        )
+    }
+
+    @Test
     fun disciplineEvaluator_respectsProtectionAndOverrides() {
         val disabled = DisciplineEvaluator.evaluate(
             mode = DisciplineMode.DISABLED,

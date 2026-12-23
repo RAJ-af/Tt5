@@ -1,4 +1,4 @@
-name: Android Release APK
+name: Android Direct Release APK
 
 on:
   push:
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   build-release:
-    name: Test & Build Release APK
+    name: Test & Build Direct Release APK
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -190,18 +190,33 @@ jobs:
           echo "debug_sha1=${DBG_SHA1:-N/A}" >> "$GITHUB_OUTPUT"
           echo "debug_sha256=${DBG_SHA256:-N/A}" >> "$GITHUB_OUTPUT"
 
-      - name: Run unit and Robolectric tests
+      - name: Run unit and Robolectric tests (play & direct)
         id: tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+        run: ./gradlew :app:testPlayDebugUnitTest :app:testDirectDebugUnitTest --stacktrace
 
-      - name: Build signed release APK
+      - name: Verify Play flavor excludes AccessibilityService
+        id: play_check
+        run: |
+          PLAY_MANIFEST="$(find app/build/intermediates/merged_manifest/playDebug -name AndroidManifest.xml | head -n 1 || true)"
+          if [ -z "$PLAY_MANIFEST" ] || [ ! -s "$PLAY_MANIFEST" ]; then
+            echo "::error::Could not find merged Play debug manifest to verify AccessibilityService exclusion."
+            exit 1
+          fi
+          if grep -qE 'ItachiAccessibilityService|BIND_ACCESSIBILITY_SERVICE' "$PLAY_MANIFEST"; then
+            echo "::error::Play flavor merged manifest unexpectedly contains AccessibilityService!"
+            exit 1
+          fi
+          echo "play_isolation=Verified (no AccessibilityService in Play manifest)" >> "$GITHUB_OUTPUT"
+          echo "Verified Play flavor manifest ($PLAY_MANIFEST) contains no AccessibilityService."
+
+      - name: Build signed direct release APK
         id: build_apk
-        run: ./gradlew :app:assembleRelease --stacktrace
+        run: ./gradlew :app:assembleDirectRelease --stacktrace
 
-      - name: Verify release APK, Firebase resources, and signature
+      - name: Verify direct release APK, Firebase resources, and signature
         id: verify
         run: |
-          GS_VALUES="app/build/generated/res/processReleaseGoogleServices/values/values.xml"
+          GS_VALUES="app/build/generated/res/processDirectReleaseGoogleServices/values/values.xml"
           if [ ! -s "$GS_VALUES" ]; then
             echo "::error::Missing generated Firebase resources at $GS_VALUES"
             exit 1
@@ -219,9 +234,15 @@ jobs:
             echo "google_signin_client_id=Missing (add Web OAuth client in Firebase)" >> "$GITHUB_OUTPUT"
           fi
 
-          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          DIRECT_MANIFEST="$(find app/build/intermediates/merged_manifest/directRelease -name AndroidManifest.xml | head -n 1 || true)"
+          if [ -z "$DIRECT_MANIFEST" ] || ! grep -q 'ItachiAccessibilityService' "$DIRECT_MANIFEST"; then
+            echo "::error::Direct release manifest is missing ItachiAccessibilityService."
+            exit 1
+          fi
+
+          APK_PATH="app/build/outputs/apk/direct/release/app-direct-release.apk"
           if [ ! -s "$APK_PATH" ]; then
-            echo "::error::Expected release APK missing or empty at $APK_PATH"
+            echo "::error::Expected direct release APK missing or empty at $APK_PATH"
             exit 1
           fi
           APK_SIZE="$(du -h "$APK_PATH" | cut -f1)"
@@ -238,12 +259,12 @@ jobs:
             echo "signature_status=Skipped (apksigner not found)" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Upload release APK artifact
+      - name: Upload direct release APK artifact
         id: upload
         uses: actions/upload-artifact@v4
         with:
-          name: itachi-release-apk
-          path: app/build/outputs/apk/release/app-release.apk
+          name: itachi-direct-release-apk
+          path: app/build/outputs/apk/direct/release/app-direct-release.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -252,7 +273,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: app/build/outputs/apk/release/app-release.apk
+          files: app/build/outputs/apk/direct/release/app-direct-release.apk
           generate_release_notes: true
 
       - name: Generate Detailed Build Summary Report
@@ -263,6 +284,7 @@ jobs:
           FIREBASE_SOURCE: ${{ steps.firebase.outputs.source || 'Missing' }}
           GS_STATUS: ${{ steps.verify.outputs.google_services_verified || 'Not verified' }}
           GS_SIGNIN: ${{ steps.verify.outputs.google_signin_client_id || 'Not checked' }}
+          PLAY_ISOLATION: ${{ steps.play_check.outputs.play_isolation || 'Not checked' }}
           SIGNING_MODE: ${{ steps.keystore.outputs.signing_mode || 'Not configured' }}
           DEBUG_SHA1: ${{ steps.keystore.outputs.debug_sha1 || 'N/A' }}
           DEBUG_SHA256: ${{ steps.keystore.outputs.debug_sha256 || 'N/A' }}
@@ -285,22 +307,26 @@ jobs:
           TEST_STATS="$(python3 - <<'PY'
           import glob, xml.etree.ElementTree as ET
           total = failed = errors = skipped = 0
-          for f in sorted(glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml")):
-              try:
-                  root = ET.parse(f).getroot()
-                  total += int(root.attrib.get("tests", 0))
-                  failed += int(root.attrib.get("failures", 0))
-                  errors += int(root.attrib.get("errors", 0))
-                  skipped += int(root.attrib.get("skipped", 0))
-              except Exception:
-                  pass
+          for pattern in (
+              "app/build/test-results/testPlayDebugUnitTest/TEST-*.xml",
+              "app/build/test-results/testDirectDebugUnitTest/TEST-*.xml",
+          ):
+              for f in sorted(glob.glob(pattern)):
+                  try:
+                      root = ET.parse(f).getroot()
+                      total += int(root.attrib.get("tests", 0))
+                      failed += int(root.attrib.get("failures", 0))
+                      errors += int(root.attrib.get("errors", 0))
+                      skipped += int(root.attrib.get("skipped", 0))
+                  except Exception:
+                      pass
           passed = max(0, total - failed - errors - skipped)
           print(f"{total} total ({passed} passed, {failed} failed, {errors} errors, {skipped} skipped)" if total else "No XML reports found")
           PY
           )"
 
           {
-            echo "## Build Android APK Summary"
+            echo "## Build Direct Release APK Summary"
             echo ""
             echo "### Signing Certificate Fingerprints"
             echo ""
@@ -312,19 +338,20 @@ jobs:
             echo "> **Release Signing Source:** ${SIGNING_MODE}"
             echo "> To enable Google Sign-In on the Release APK, add the **Release SHA-1** and **SHA-256** above to **Firebase Console → Project Settings → Your Android App (\`${PACKAGE_NAME}\`)**."
             echo ""
-            echo "### Release APK Downloads"
+            echo "### Direct Release APK Downloads"
             echo ""
             echo "| Asset | Link / Value |"
             echo "| --- | --- |"
             if [ -n "$ARTIFACT_URL" ]; then
-              echo "| **Release APK Artifact** | [Download itachi-release-apk](${ARTIFACT_URL}) |"
+              echo "| **Direct Release APK Artifact** | [Download itachi-direct-release-apk](${ARTIFACT_URL}) |"
             else
-              echo "| **Release APK Artifact** | Not uploaded (check build logs) |"
+              echo "| **Direct Release APK Artifact** | Not uploaded (check build logs) |"
             fi
             if [ "$IS_TAG" = "true" ]; then
               echo "| **GitHub Release Page** | [Open Release ${GITHUB_REF_NAME}](${RELEASE_TAG_URL}) |"
             fi
             echo "| **Workflow Run** | [Build #${GITHUB_RUN_NUMBER}](${RUN_URL}) |"
+            echo "| **Flavor** | \`direct\` (personal sideload build) |"
             echo "| **APK Size** | ${APK_SIZE} |"
             echo "| **APK File SHA-256** | \`${APK_SHA256}\` |"
             echo ""
@@ -340,8 +367,9 @@ jobs:
             echo "| **Firebase Config** | ${FIREBASE_SOURCE} (\`${PROJECT_ID}\`) |"
             echo "| **Firebase Resources** | ${GS_STATUS} |"
             echo "| **Google Sign-In Client ID** | ${GS_SIGNIN} |"
-            echo "| **Unit & Robolectric Tests** | ${TESTS_OUTCOME} — ${TEST_STATS} |"
-            echo "| **Release Build (\`:app:assembleRelease\`)** | ${BUILD_OUTCOME} |"
+            echo "| **Play Flavor Isolation** | ${PLAY_ISOLATION} |"
+            echo "| **Unit & Robolectric Tests (Play + Direct)** | ${TESTS_OUTCOME} — ${TEST_STATS} |"
+            echo "| **Direct Release Build (\`:app:assembleDirectRelease\`)** | ${BUILD_OUTCOME} |"
             echo "| **Signature Verification** | ${SIG_STATUS} |"
             echo ""
             echo "_Report generated automatically at runtime. No passwords, base64 keys, or API secrets are printed._"

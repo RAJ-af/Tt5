@@ -57,7 +57,9 @@ fun AdaptiveVisualCard(
     suggestedTaskTitle: String = "",
     modifier: Modifier = Modifier,
 ) {
-    if (cardType.isBlank() || cardType == "NONE" || (title.isBlank() && items.isEmpty())) return
+    val visibleItems = items.map { it.trim() }.filter { it.isNotEmpty() }
+    if (cardType.isBlank() || cardType == "NONE" || (title.isBlank() && visibleItems.isEmpty())) return
+    if (cardType == "CHECKLIST" && visibleItems.isEmpty()) return
     val semantic = ItachiTokens.colors
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -130,7 +132,7 @@ fun AdaptiveVisualCard(
                 Spacer(Modifier.height(8.dp))
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = accent)
             }
-            if (items.isNotEmpty()) {
+            if (visibleItems.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
                 if (cardType == "CODE") {
                     Surface(
@@ -140,7 +142,7 @@ fun AdaptiveVisualCard(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = items.joinToString("\n"),
+                            text = visibleItems.joinToString("\n"),
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(10.dp),
@@ -148,7 +150,7 @@ fun AdaptiveVisualCard(
                     }
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items.forEachIndexed { idx, bullet ->
+                        visibleItems.forEachIndexed { idx, bullet ->
                             Row(verticalAlignment = Alignment.Top) {
                                 Text(
                                     text = if (cardType == "TIMELINE") "${idx + 1}." else "•",
@@ -168,9 +170,9 @@ fun AdaptiveVisualCard(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (cardType == "CODE" && items.isNotEmpty()) {
+                if (cardType == "CODE" && visibleItems.isNotEmpty()) {
                     TextButton(
-                        onClick = { clipboard.setText(AnnotatedString(items.joinToString("\n"))) },
+                        onClick = { clipboard.setText(AnnotatedString(visibleItems.joinToString("\n"))) },
                     ) {
                         Icon(Icons.Outlined.ContentCopy, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))

@@ -73,6 +73,7 @@ import com.example.ui.components.LatencyTelemetryCard
 import com.example.ui.components.NexusWorkspaceSyncCard
 import com.example.ui.components.OpticalCore
 import com.example.ui.components.StatusPill
+import com.example.phonecontrol.PhoneControlFeature
 import com.example.ui.theme.ItachiTokens
 import com.example.voice.VoiceStatus
 
@@ -153,6 +154,14 @@ fun ControlCenterScreen(
                 onTestBriefingNow = onTestBriefingNow,
                 modifier = Modifier.widthIn(max = 720.dp),
             )
+        }
+
+        if (PhoneControlFeature.isSupported) {
+            item {
+                PhoneControlFeature.PhoneControlCard(
+                    modifier = Modifier.widthIn(max = 720.dp),
+                )
+            }
         }
 
         // Optical Core & Experience
@@ -423,7 +432,7 @@ fun ControlCenterScreen(
         item {
             ControlCard("Connectors & Distribution Boundaries", modifier = Modifier.widthIn(max = 720.dp)) {
                 Text(
-                    "Build posture: Google Play-compliant (no AccessibilityService automation, no SMS/Call Log, no broad storage permissions). External OAuth connectors show exact honest status.",
+                    PhoneControlFeature.buildPostureSummary,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

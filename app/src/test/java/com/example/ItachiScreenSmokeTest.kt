@@ -370,4 +370,34 @@ class ItachiScreenSmokeTest {
         composeRule.onNodeWithText("CODE Sample").assertExists()
         composeRule.onNodeWithText("MAP_ROUTE Sample").assertExists()
     }
+
+    @Test
+    fun checklistCard_hidesWhenEmptyAndShowsItemsWhenPresent() {
+        composeRule.setContent {
+            ItachiTheme(darkTheme = true) {
+                Column {
+                    AdaptiveVisualCard(
+                        cardType = "CHECKLIST",
+                        title = "Empty Checklist Should Hide",
+                        subtitle = "",
+                        items = emptyList(),
+                        modelName = "deterministic-router",
+                        latencyMs = 10L,
+                    )
+                    AdaptiveVisualCard(
+                        cardType = "CHECKLIST",
+                        title = "Task Queued",
+                        subtitle = "Added to Tasks",
+                        items = listOf("Record audio intro"),
+                        modelName = "deterministic-router",
+                        latencyMs = 12L,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Empty Checklist Should Hide").assertDoesNotExist()
+        composeRule.onNodeWithText("Task Queued").assertIsDisplayed()
+        composeRule.onNodeWithText("Record audio intro").assertIsDisplayed()
+    }
 }

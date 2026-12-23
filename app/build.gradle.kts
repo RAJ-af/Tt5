@@ -22,6 +22,19 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
+  flavorDimensions += "dist"
+  productFlavors {
+    create("play") {
+      dimension = "dist"
+      isDefault = true
+      buildConfigField("boolean", "DIRECT_PHONE_CONTROL", "false")
+    }
+    create("direct") {
+      dimension = "dist"
+      buildConfigField("boolean", "DIRECT_PHONE_CONTROL", "true")
+    }
+  }
+
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
   // and updating Android apps in AI Studio.
   signingConfigs {
