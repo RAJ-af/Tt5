@@ -1,0 +1,231 @@
+{
+  "entities": {
+    "OwnerProfile": {
+      "title": "OwnerProfile",
+      "description": "User routine configuration, autonomy/discipline modes, optical theme, voice preferences, and resource telemetry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "displayName": { "type": "string", "description": "Preferred owner display name." },
+        "timezone": { "type": "string", "description": "Device or configured IANA timezone ID." },
+        "workStart": { "type": "string", "description": "Configured work start time HH:mm." },
+        "personalTime": { "type": "string", "description": "Protected personal time range." },
+        "workPrepTime": { "type": "string", "description": "Pre-work preparation time HH:mm." },
+        "focusReviewTime": { "type": "string", "description": "Focus check time HH:mm." },
+        "uploadCadenceDays": { "type": "integer", "description": "Target days between video uploads." },
+        "language": { "type": "string", "enum": ["ENGLISH", "HINDI", "HINGLISH"] },
+        "quietHours": { "type": "string", "description": "Quiet hours range HH:mm-HH:mm." },
+        "autonomyMode": { "type": "string", "enum": ["OBSERVER", "BALANCED", "AUTONOMOUS"] },
+        "disciplineMode": { "type": "string", "enum": ["DISABLED", "GENTLE", "CONTEXTUAL", "ENFORCEMENT"] },
+        "resourceProfile": { "type": "string", "enum": ["LITE", "BALANCED", "PERFORMANCE", "BATTERY_SAVER"] },
+        "coreTheme": { "type": "string", "enum": ["ORIGINAL", "THEMED_SHARINGAN"] },
+        "presenceMode": { "type": "string", "enum": ["NORMAL", "QUIET", "DND", "RECORDING", "MEETING", "GAMING", "PRIVACY"] },
+        "voiceEnabled": { "type": "boolean" },
+        "soundEnabled": { "type": "boolean" },
+        "hapticsEnabled": { "type": "boolean" },
+        "reducedMotion": { "type": "boolean" },
+        "darkTheme": { "type": "boolean" },
+        "spendingLimitInr": { "type": "integer" },
+        "onboardingComplete": { "type": "boolean" },
+        "totalAiCalls": { "type": "integer" },
+        "totalFastCalls": { "type": "integer" },
+        "totalDeepCalls": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "timezone", "autonomyMode", "disciplineMode", "resourceProfile", "coreTheme", "createdAt", "updatedAt"]
+    },
+    "ItachiTask": {
+      "title": "ItachiTask",
+      "description": "Tracked task with explicit lifecycle state machine, routing path, approval gate, and verification evidence.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "objective": { "type": "string" },
+        "status": { "type": "string", "enum": ["QUEUED", "PLANNED", "WAITING_FOR_APPROVAL", "RUNNING", "VERIFYING", "SUCCEEDED", "BLOCKED", "FAILED", "CANCELLED"] },
+        "priority": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH", "URGENT"] },
+        "routingPath": { "type": "string", "enum": ["FAST", "DEEP"] },
+        "trigger": { "type": "string" },
+        "verificationMethod": { "type": "string" },
+        "evidence": { "type": "string" },
+        "correlationId": { "type": "string" },
+        "deadlineLabel": { "type": "string" },
+        "requiresApproval": { "type": "boolean" },
+        "approvalGranted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "status", "priority", "routingPath", "createdAt", "updatedAt"]
+    },
+    "MemoryRecord": {
+      "title": "MemoryRecord",
+      "description": "Durable memory item distinguishing confirmed facts from estimates and suggestions.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "category": { "type": "string", "enum": ["PROJECT", "DECISION", "SPONSOR", "PERSON", "VIDEO", "PAYMENT", "DELIVERABLE", "WORKFLOW"] },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "source": { "type": "string" },
+        "confidence": { "type": "number" },
+        "confirmationStatus": { "type": "string", "enum": ["CONFIRMED", "SUGGESTED", "ESTIMATE", "SUPERSEDED"] },
+        "linkedEntity": { "type": "string" },
+        "contradictionNote": { "type": "string" },
+        "supersedesId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "category", "title", "content", "confirmationStatus", "createdAt", "updatedAt"]
+    },
+    "CreatorVideo": {
+      "title": "CreatorVideo",
+      "description": "Video production record covering the full 11-stage creator lifecycle.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "stage": { "type": "string", "enum": ["IDEA", "RESEARCH", "SCRIPT", "RECORDING", "EDITING", "THUMBNAIL", "SEO", "APPROVAL", "SCHEDULED", "PUBLISHED", "ANALYSIS"] },
+        "sponsorName": { "type": "string" },
+        "targetDate": { "type": "string" },
+        "effortEstHours": { "type": "number" },
+        "effortActualHours": { "type": "number" },
+        "blocker": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "stage", "createdAt", "updatedAt"]
+    },
+    "SponsorDeal": {
+      "title": "SponsorDeal",
+      "description": "Sponsorship deliverable separating expected, invoiced, promised, and confirmed paid status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "brand": { "type": "string" },
+        "deliverable": { "type": "string" },
+        "deadline": { "type": "string" },
+        "amountInr": { "type": "integer" },
+        "invoiceStatus": { "type": "string", "enum": ["NOT_SENT", "DRAFTED", "SENT", "OVERDUE"] },
+        "paymentStatus": { "type": "string", "enum": ["EXPECTED", "INVOICED", "PROMISED", "CONFIRMED_PAID"] },
+        "confirmationStatus": { "type": "string", "enum": ["CONFIRMED", "PENDING_REVIEW", "NEGOTIATING"] },
+        "contactNote": { "type": "string" },
+        "draftReply": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "brand", "deliverable", "paymentStatus", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Persisted conversation turn with optional validated adaptive visual card payload.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "role": { "type": "string", "enum": ["USER", "ASSISTANT", "SYSTEM"] },
+        "text": { "type": "string" },
+        "routingPath": { "type": "string", "enum": ["FAST", "DEEP", "SYSTEM"] },
+        "modelName": { "type": "string" },
+        "latencyMs": { "type": "integer" },
+        "cardType": { "type": "string" },
+        "cardTitle": { "type": "string" },
+        "cardSubtitle": { "type": "string" },
+        "cardItems": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "text", "routingPath", "createdAt", "updatedAt"]
+    },
+    "AuditEntry": {
+      "title": "AuditEntry",
+      "description": "Auditable execution record for permission checks, tool calls, and verifications.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "trigger": { "type": "string" },
+        "objective": { "type": "string" },
+        "permissionDecision": { "type": "string", "enum": ["ALLOWED", "DENIED", "APPROVAL_REQUIRED", "BLOCKED_BY_MODE"] },
+        "operation": { "type": "string" },
+        "target": { "type": "string" },
+        "result": { "type": "string" },
+        "verificationEvidence": { "type": "string" },
+        "correlationId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "trigger", "objective", "permissionDecision", "operation", "result", "createdAt", "updatedAt"]
+    },
+    "PronunciationEntry": {
+      "title": "PronunciationEntry",
+      "description": "Custom voice pronunciation dictionary entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "term": { "type": "string" },
+        "spokenAs": { "type": "string" },
+        "category": { "type": "string" },
+        "language": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "term", "spokenAs", "createdAt", "updatedAt"]
+    },
+    "WorkflowRecord": {
+      "title": "WorkflowRecord",
+      "description": "Versioned semantic workflow learned from verified executions.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "version": { "type": "integer" },
+        "objective": { "type": "string" },
+        "preconditions": { "type": "string" },
+        "steps": { "type": "array" },
+        "verification": { "type": "string" },
+        "tested": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "version", "objective", "steps", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "OwnerProfile" },
+      "description": "Per-user routine configuration, preferences, modes, and telemetry."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "ItachiTask" },
+      "description": "Per-user task state machine records."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "MemoryRecord" },
+      "description": "Per-user durable memory entries."
+    },
+    "/users/{userId}/videos/{videoId}": {
+      "schema": { "$ref": "CreatorVideo" },
+      "description": "Per-user creator video pipeline records."
+    },
+    "/users/{userId}/sponsors/{sponsorId}": {
+      "schema": { "$ref": "SponsorDeal" },
+      "description": "Per-user sponsorship deals and deliverables."
+    },
+    "/users/{userId}/messages/{messageId}": {
+      "schema": { "$ref": "ChatMessage" },
+      "description": "Per-user conversation history and visual card snapshots."
+    },
+    "/users/{userId}/auditLogs/{auditId}": {
+      "schema": { "$ref": "AuditEntry" },
+      "description": "Per-user audit logs for permissions, actions, and verification."
+    },
+    "/users/{userId}/pronunciations/{entryId}": {
+      "schema": { "$ref": "PronunciationEntry" },
+      "description": "Per-user editable pronunciation dictionary entries."
+    },
+    "/users/{userId}/workflows/{workflowId}": {
+      "schema": { "$ref": "WorkflowRecord" },
+      "description": "Per-user learned versioned workflows."
+    }
+  }
+}

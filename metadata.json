@@ -1,0 +1,6 @@
+{
+  "name": "Itachi",
+  "description": "Personal intelligence system for technology creators with Gemini reasoning, voice briefings, sponsor and video pipeline tracking, focus discipline, and durable cloud memory.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

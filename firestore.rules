@@ -1,0 +1,502 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
+    function isOptInt(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is int && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isOptNumber(data, key, minVal, maxVal) {
+      return !(key in data) || ((data[key] is int || data[key] is float) && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isStringList(val, maxItems) {
+      return val is list && val.size() <= maxItems && (val.size() == 0 || val[0] is string);
+    }
+
+    function isValidOwnerProfile(data, userId) {
+      return data.userId == userId &&
+        data.timezone is string && data.timezone.size() >= 1 && data.timezone.size() <= 80 &&
+        data.autonomyMode in ['OBSERVER', 'BALANCED', 'AUTONOMOUS'] &&
+        data.disciplineMode in ['DISABLED', 'GENTLE', 'CONTEXTUAL', 'ENFORCEMENT'] &&
+        data.resourceProfile in ['LITE', 'BALANCED', 'PERFORMANCE', 'BATTERY_SAVER'] &&
+        data.coreTheme in ['ORIGINAL', 'THEMED_SHARINGAN'] &&
+        isOptString(data, 'displayName', 80) &&
+        isOptString(data, 'workStart', 16) &&
+        isOptString(data, 'personalTime', 40) &&
+        isOptString(data, 'workPrepTime', 16) &&
+        isOptString(data, 'focusReviewTime', 16) &&
+        isOptInt(data, 'uploadCadenceDays', 1, 90) &&
+        (!( 'language' in data) || data.language in ['ENGLISH', 'HINDI', 'HINGLISH']) &&
+        isOptString(data, 'quietHours', 40) &&
+        (!('presenceMode' in data) || data.presenceMode in ['NORMAL', 'QUIET', 'DND', 'RECORDING', 'MEETING', 'GAMING', 'PRIVACY']) &&
+        isOptBool(data, 'voiceEnabled') &&
+        isOptBool(data, 'soundEnabled') &&
+        isOptBool(data, 'hapticsEnabled') &&
+        isOptBool(data, 'reducedMotion') &&
+        isOptBool(data, 'darkTheme') &&
+        isOptInt(data, 'spendingLimitInr', 0, 1000000) &&
+        isOptBool(data, 'onboardingComplete') &&
+        isOptInt(data, 'totalAiCalls', 0, 10000000) &&
+        isOptInt(data, 'totalFastCalls', 0, 10000000) &&
+        isOptInt(data, 'totalDeepCalls', 0, 10000000) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTask(data, userId) {
+      return data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.status in ['QUEUED', 'PLANNED', 'WAITING_FOR_APPROVAL', 'RUNNING', 'VERIFYING', 'SUCCEEDED', 'BLOCKED', 'FAILED', 'CANCELLED'] &&
+        data.priority in ['LOW', 'MEDIUM', 'HIGH', 'URGENT'] &&
+        data.routingPath in ['FAST', 'DEEP'] &&
+        isOptString(data, 'objective', 600) &&
+        isOptString(data, 'trigger', 120) &&
+        isOptString(data, 'verificationMethod', 240) &&
+        isOptString(data, 'evidence', 600) &&
+        isOptString(data, 'correlationId', 80) &&
+        isOptString(data, 'deadlineLabel', 80) &&
+        isOptBool(data, 'requiresApproval') &&
+        isOptBool(data, 'approvalGranted') &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMemory(data, userId) {
+      return data.userId == userId &&
+        data.category in ['PROJECT', 'DECISION', 'SPONSOR', 'PERSON', 'VIDEO', 'PAYMENT', 'DELIVERABLE', 'WORKFLOW'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 2000 &&
+        data.confirmationStatus in ['CONFIRMED', 'SUGGESTED', 'ESTIMATE', 'SUPERSEDED'] &&
+        isOptString(data, 'source', 160) &&
+        isOptNumber(data, 'confidence', 0.0, 1.0) &&
+        isOptString(data, 'linkedEntity', 120) &&
+        isOptString(data, 'contradictionNote', 400) &&
+        isOptString(data, 'supersedesId', 128) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidVideo(data, userId) {
+      return data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.stage in ['IDEA', 'RESEARCH', 'SCRIPT', 'RECORDING', 'EDITING', 'THUMBNAIL', 'SEO', 'APPROVAL', 'SCHEDULED', 'PUBLISHED', 'ANALYSIS'] &&
+        isOptString(data, 'sponsorName', 120) &&
+        isOptString(data, 'targetDate', 60) &&
+        isOptNumber(data, 'effortEstHours', 0.0, 500.0) &&
+        isOptNumber(data, 'effortActualHours', 0.0, 500.0) &&
+        isOptString(data, 'blocker', 300) &&
+        isOptString(data, 'notes', 1500) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSponsor(data, userId) {
+      return data.userId == userId &&
+        data.brand is string && data.brand.size() >= 1 && data.brand.size() <= 120 &&
+        data.deliverable is string && data.deliverable.size() >= 1 && data.deliverable.size() <= 400 &&
+        data.paymentStatus in ['EXPECTED', 'INVOICED', 'PROMISED', 'CONFIRMED_PAID'] &&
+        isOptString(data, 'deadline', 60) &&
+        isOptInt(data, 'amountInr', 0, 100000000) &&
+        (!('invoiceStatus' in data) || data.invoiceStatus in ['NOT_SENT', 'DRAFTED', 'SENT', 'OVERDUE']) &&
+        (!('confirmationStatus' in data) || data.confirmationStatus in ['CONFIRMED', 'PENDING_REVIEW', 'NEGOTIATING']) &&
+        isOptString(data, 'contactNote', 1200) &&
+        isOptString(data, 'draftReply', 2000) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMessage(data, userId) {
+      return data.userId == userId &&
+        data.role in ['USER', 'ASSISTANT', 'SYSTEM'] &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 6000 &&
+        data.routingPath in ['FAST', 'DEEP', 'SYSTEM'] &&
+        isOptString(data, 'modelName', 80) &&
+        isOptInt(data, 'latencyMs', 0, 300000) &&
+        isOptString(data, 'cardType', 40) &&
+        isOptString(data, 'cardTitle', 160) &&
+        isOptString(data, 'cardSubtitle', 240) &&
+        (!('cardItems' in data) || isStringList(data.cardItems, 12)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAudit(data, userId) {
+      return data.userId == userId &&
+        data.trigger is string && data.trigger.size() >= 1 && data.trigger.size() <= 120 &&
+        data.objective is string && data.objective.size() >= 1 && data.objective.size() <= 400 &&
+        data.permissionDecision in ['ALLOWED', 'DENIED', 'APPROVAL_REQUIRED', 'BLOCKED_BY_MODE'] &&
+        data.operation is string && data.operation.size() >= 1 && data.operation.size() <= 120 &&
+        data.result is string && data.result.size() >= 1 && data.result.size() <= 400 &&
+        isOptString(data, 'target', 200) &&
+        isOptString(data, 'verificationEvidence', 600) &&
+        isOptString(data, 'correlationId', 80) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPronunciation(data, userId) {
+      return data.userId == userId &&
+        data.term is string && data.term.size() >= 1 && data.term.size() <= 80 &&
+        data.spokenAs is string && data.spokenAs.size() >= 1 && data.spokenAs.size() <= 120 &&
+        isOptString(data, 'category', 60) &&
+        isOptString(data, 'language', 40) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWorkflow(data, userId) {
+      return data.userId == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.version is int && data.version >= 1 && data.version <= 999 &&
+        data.objective is string && data.objective.size() >= 1 && data.objective.size() <= 400 &&
+        isStringList(data.steps, 20) &&
+        isOptString(data, 'preconditions', 300) &&
+        isOptString(data, 'verification', 300) &&
+        isOptBool(data, 'tested') &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidOfflineAction(data, userId) {
+      return data.userId == userId &&
+        data.idempotencyKey is string && data.idempotencyKey.size() >= 1 && data.idempotencyKey.size() <= 80 &&
+        data.actionType is string && data.actionType.size() >= 1 && data.actionType.size() <= 60 &&
+        data.status in ['QUEUED', 'SYNCED', 'FAILED', 'CANCELLED'] &&
+        isOptString(data, 'payload', 1200) &&
+        isOptInt(data, 'retryCount', 0, 20) &&
+        isOptString(data, 'lastError', 300) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTelemetrySample(data, userId) {
+      return data.userId == userId &&
+        data.stage in ['FAST', 'DEEP', 'VISION', 'PLAN', 'VOICE', 'CONTROL', 'NEXUS'] &&
+        data.outcome in ['OK', 'FALLBACK', 'ERROR', 'CANCELLED'] &&
+        isOptString(data, 'modelName', 80) &&
+        isOptInt(data, 'latencyMs', 0, 300000) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidConnectorState(data, userId) {
+      return data.userId == userId &&
+        data.connectorId is string && data.connectorId.size() >= 1 && data.connectorId.size() <= 40 &&
+        data.authStatus in ['CONNECTED', 'UNAUTHENTICATED', 'DENIED', 'QUOTA', 'TRANSIENT', 'UNAVAILABLE'] &&
+        isOptString(data, 'lastSummary', 400) &&
+        isOptString(data, 'errorKind', 40) &&
+        (!('items' in data) || isStringList(data.items, 12)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // Owner Profile Document
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll(['userId', 'timezone', 'autonomyMode', 'disciplineMode', 'resourceProfile', 'coreTheme', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'timezone', 'workStart', 'personalTime',
+          'workPrepTime', 'focusReviewTime', 'uploadCadenceDays', 'language',
+          'quietHours', 'autonomyMode', 'disciplineMode', 'resourceProfile',
+          'coreTheme', 'presenceMode', 'voiceEnabled', 'soundEnabled',
+          'hapticsEnabled', 'reducedMotion', 'darkTheme', 'spendingLimitInr',
+          'onboardingComplete', 'totalAiCalls', 'totalFastCalls', 'totalDeepCalls',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidOwnerProfile(incoming(), userId);
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidOwnerProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'timezone', 'workStart', 'personalTime',
+          'workPrepTime', 'focusReviewTime', 'uploadCadenceDays', 'language',
+          'quietHours', 'autonomyMode', 'disciplineMode', 'resourceProfile',
+          'coreTheme', 'presenceMode', 'voiceEnabled', 'soundEnabled',
+          'hapticsEnabled', 'reducedMotion', 'darkTheme', 'spendingLimitInr',
+          'onboardingComplete', 'totalAiCalls', 'totalFastCalls', 'totalDeepCalls',
+          'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Tasks
+      match /tasks/{taskId} {
+        allow get: if isOwner(userId) && isValidId(taskId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(taskId) &&
+          incoming().keys().hasAll(['userId', 'title', 'status', 'priority', 'routingPath', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'userId', 'title', 'objective', 'status', 'priority', 'routingPath',
+            'trigger', 'verificationMethod', 'evidence', 'correlationId',
+            'deadlineLabel', 'requiresApproval', 'approvalGranted', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidTask(incoming(), userId);
+        allow update: if isOwner(userId) &&
+          isValidId(taskId) &&
+          isValidTask(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'objective', 'status', 'priority', 'routingPath',
+            'trigger', 'verificationMethod', 'evidence', 'correlationId',
+            'deadlineLabel', 'requiresApproval', 'approvalGranted', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(taskId);
+      }
+
+      // Memory Records
+      match /memories/{memoryId} {
+        allow get: if isOwner(userId) && isValidId(memoryId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(memoryId) &&
+          incoming().keys().hasAll(['userId', 'category', 'title', 'content', 'confirmationStatus', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'userId', 'category', 'title', 'content', 'source', 'confidence',
+            'confirmationStatus', 'linkedEntity', 'contradictionNote',
+            'supersedesId', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidMemory(incoming(), userId);
+        allow update: if isOwner(userId) &&
+          isValidId(memoryId) &&
+          isValidMemory(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'category', 'title', 'content', 'source', 'confidence',
+            'confirmationStatus', 'linkedEntity', 'contradictionNote',
+            'supersedesId', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(memoryId);
+      }
+
+      // Creator Videos
+      match /videos/{videoId} {
+        allow get: if isOwner(userId) && isValidId(videoId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(videoId) &&
+          incoming().keys().hasAll(['userId', 'title', 'stage', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'userId', 'title', 'stage', 'sponsorName', 'targetDate',
+            'effortEstHours', 'effortActualHours', 'blocker', 'notes',
+            'createdAt', 'updatedAt'
+          ]) &&
+          isValidVideo(incoming(), userId);
+        allow update: if isOwner(userId) &&
+          isValidId(videoId) &&
+          isValidVideo(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'stage', 'sponsorName', 'targetDate',
+            'effortEstHours', 'effortActualHours', 'blocker', 'notes',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(videoId);
+      }
+
+      // Sponsor Deals
+      match /sponsors/{sponsorId} {
+        allow get: if isOwner(userId) && isValidId(sponsorId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(sponsorId) &&
+          incoming().keys().hasAll(['userId', 'brand', 'deliverable', 'paymentStatus', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'userId', 'brand', 'deliverable', 'deadline', 'amountInr',
+            'invoiceStatus', 'paymentStatus', 'confirmationStatus',
+            'contactNote', 'draftReply', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidSponsor(incoming(), userId);
+        allow update: if isOwner(userId) &&
+          isValidId(sponsorId) &&
+          isValidSponsor(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'brand', 'deliverable', 'deadline', 'amountInr',
+            'invoiceStatus', 'paymentStatus', 'confirmationStatus',
+            'contactNote', 'draftReply', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(sponsorId);
+      }
+
+      // Conversation Messages
+      match /messages/{messageId} {
+        allow get: if isOwner(userId) && isValidId(messageId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(messageId) &&
+          incoming().keys().hasAll(['userId', 'role', 'text', 'routingPath', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'userId', 'role', 'text', 'routingPath', 'modelName', 'latencyMs',
+            'cardType', 'cardTitle', 'cardSubtitle', 'cardItems', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidMessage(incoming(), userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(messageId);
+      }
+
+      // Audit Logs (immutable entries after creation, owner may delete for privacy cleanup)
+      match /auditLogs/{auditId} {
+        allow get: if isOwner(userId) && isValidId(auditId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(auditId) &&
+          incoming().keys().hasAll(['userId', 'trigger', 'objective', 'permissionDecision', 'operation', 'result', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'userId', 'trigger', 'objective', 'permissionDecision', 'operation',
+            'target', 'result', 'verificationEvidence', 'correlationId', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidAudit(incoming(), userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(auditId);
+      }
+
+      // Pronunciation Dictionary
+      match /pronunciations/{entryId} {
+        allow get: if isOwner(userId) && isValidId(entryId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(entryId) &&
+          incoming().keys().hasAll(['userId', 'term', 'spokenAs', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'userId', 'term', 'spokenAs', 'category', 'language', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidPronunciation(incoming(), userId);
+        allow update: if isOwner(userId) &&
+          isValidId(entryId) &&
+          isValidPronunciation(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'term', 'spokenAs', 'category', 'language', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(entryId);
+      }
+
+      // Learned Workflows
+      match /workflows/{workflowId} {
+        allow get: if isOwner(userId) && isValidId(workflowId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(workflowId) &&
+          incoming().keys().hasAll(['userId', 'name', 'version', 'objective', 'steps', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'userId', 'name', 'version', 'objective', 'preconditions',
+            'steps', 'verification', 'tested', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidWorkflow(incoming(), userId);
+        allow update: if isOwner(userId) &&
+          isValidId(workflowId) &&
+          isValidWorkflow(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'version', 'objective', 'preconditions',
+            'steps', 'verification', 'tested', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(workflowId);
+      }
+
+      // Offline Action Queue
+      match /offlineQueue/{itemId} {
+        allow get: if isOwner(userId) && isValidId(itemId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(itemId) &&
+          incoming().keys().hasAll(['userId', 'idempotencyKey', 'actionType', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'userId', 'idempotencyKey', 'actionType', 'payload',
+            'status', 'retryCount', 'lastError', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidOfflineAction(incoming(), userId);
+        allow update: if isOwner(userId) &&
+          isValidId(itemId) &&
+          isValidOfflineAction(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'retryCount', 'lastError', 'payload', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(itemId);
+      }
+
+      // Real Latency Telemetry Samples
+      match /telemetrySamples/{sampleId} {
+        allow get: if isOwner(userId) && isValidId(sampleId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(sampleId) &&
+          incoming().keys().hasAll(['userId', 'stage', 'outcome', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'userId', 'stage', 'modelName', 'latencyMs', 'outcome', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidTelemetrySample(incoming(), userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(sampleId);
+      }
+
+      // External Connector Sync Snapshots
+      match /connectorStates/{connectorId} {
+        allow get: if isOwner(userId) && isValidId(connectorId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(connectorId) &&
+          incoming().keys().hasAll(['userId', 'connectorId', 'authStatus', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'userId', 'connectorId', 'authStatus', 'lastSummary', 'errorKind', 'items', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidConnectorState(incoming(), userId);
+        allow update: if isOwner(userId) &&
+          isValidId(connectorId) &&
+          isValidConnectorState(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'connectorId', 'authStatus', 'lastSummary', 'errorKind', 'items', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(connectorId);
+      }
+    }
+  }
+}
