@@ -306,8 +306,8 @@ sealed interface FastCommandResult {
 
 object FastPathRouter {
     private val youtubeSearchRegexes = listOf(
-        // English: "open youtube and search X", "go to youtube search X", "launch youtube and search for X"
-        Regex("^(?:open|launch|go\\s+to)\\s+(?:youtube|yt)(?:\\s+app)?(?:\\s+and|\\s*,)?\\s+(?:search|find|look\\s+up|play)(?:\\s+for)?\\s+(.+)$", RegexOption.IGNORE_CASE),
+        // English: "open youtube and search X", "open youtube and then search X", "go to youtube search X", "launch youtube and search for X"
+        Regex("^(?:open|launch|go\\s+to)\\s+(?:youtube|yt)(?:\\s+app)?(?:\\s+and(?:\\s+then)?|\\s*,?\\s*then|\\s*,)?\\s+(?:search|find|look\\s+up|play)(?:\\s+for)?\\s+(.+)$", RegexOption.IGNORE_CASE),
         // English: "search X on youtube", "search on youtube for X", "search youtube for X", "find X on youtube", "play X on youtube"
         Regex("^(?:search|find|look\\s+up|play)\\s+(?:(?:on|in)\\s+)?(?:youtube|yt)(?:\\s+for)?\\s+(.+)$", RegexOption.IGNORE_CASE),
         Regex("^(?:search|find|look\\s+up|play)(?:\\s+for)?\\s+(.+?)\\s+(?:on|in|pe|par|me|mein)\\s+(?:youtube|yt)$", RegexOption.IGNORE_CASE),
@@ -322,8 +322,8 @@ object FastPathRouter {
     )
 
     private val googleSearchRegexes = listOf(
-        // English: "open google and search X", "open browser and search X", "open chrome and search X"
-        Regex("^(?:open|launch|go\\s+to)\\s+(?:google|chrome|browser)(?:\\s+and|\\s*,)?\\s+(?:search|find|look\\s+up)(?:\\s+for)?\\s+(.+)$", RegexOption.IGNORE_CASE),
+        // English: "open google and search X", "open google and then search X", "open browser and search X", "open chrome and search X"
+        Regex("^(?:open|launch|go\\s+to)\\s+(?:google|chrome|browser)(?:\\s+and(?:\\s+then)?|\\s*,?\\s*then|\\s*,)?\\s+(?:search|find|look\\s+up)(?:\\s+for)?\\s+(.+)$", RegexOption.IGNORE_CASE),
         // English: "search google for X", "search on google for X", "google search X", "web search X"
         Regex("^(?:search|find|look\\s+up)\\s+(?:(?:on|in)\\s+)?(?:google|the\\s+web|web)(?:\\s+for)?\\s+(.+)$", RegexOption.IGNORE_CASE),
         Regex("^(?:search|find|look\\s+up)(?:\\s+for)?\\s+(.+?)\\s+(?:on|in|pe|par|me|mein)\\s+(?:google|chrome|browser|the\\s+web|web)$", RegexOption.IGNORE_CASE),

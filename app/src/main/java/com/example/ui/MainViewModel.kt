@@ -438,16 +438,8 @@ class MainViewModel(
                 }
                 is FastCommandResult.YouTubeSearch -> {
                     val startMs = System.currentTimeMillis()
-                    repository.addMessage("USER", input, "FAST")
                     val res = ControlActionEngine.openYouTubeSearch(appCtx, fast.query)
                     val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
-                    repository.addMessage("ASSISTANT", res.evidence, "FAST", "deterministic-intent", elapsed)
-                    repository.recordTelemetry("CONTROL", "YOUTUBE_SEARCH", elapsed, if (res.succeeded) "OK" else "ERROR")
-                    repository.logAudit(
-                        "FAST_COMMAND", "YouTube search: ${fast.query}",
-                        if (GuardianBus.emergencyHalted.value) PermissionDecision.BLOCKED_BY_MODE.name else PermissionDecision.ALLOWED.name,
-                        "YOUTUBE_SEARCH", res.target, if (res.succeeded) "Opened" else "Failed", res.evidence, corrId,
-                    )
                     _transient.value = _transient.value.copy(
                         coreState = if (res.succeeded) OpticalCoreState.VERIFIED else OpticalCoreState.WARNING,
                         statusBanner = if (res.succeeded) res.evidence else null,
@@ -455,20 +447,25 @@ class MainViewModel(
                     )
                     soundEngine.play(if (res.succeeded) SoundCue.VERIFIED_OK else SoundCue.ERROR_TONE, profile.soundEnabled, presence)
                     voiceEngine.speak(res.evidence, profile.voiceEnabled, presence, lang, currentPronunciations())
+                    val blocked = GuardianBus.emergencyHalted.value
+                    viewModelScope.launch {
+                        runCatching {
+                            repository.addMessage("USER", input, "FAST")
+                            repository.addMessage("ASSISTANT", res.evidence, "FAST", "deterministic-intent", elapsed)
+                            repository.recordTelemetry("CONTROL", "YOUTUBE_SEARCH", elapsed, if (res.succeeded) "OK" else "ERROR")
+                            repository.logAudit(
+                                "FAST_COMMAND", "YouTube search: ${fast.query}",
+                                if (blocked) PermissionDecision.BLOCKED_BY_MODE.name else PermissionDecision.ALLOWED.name,
+                                "YOUTUBE_SEARCH", res.target, if (res.succeeded) "Opened" else "Failed", res.evidence, corrId,
+                            )
+                        }
+                    }
                     return@launch
                 }
                 is FastCommandResult.GoogleSearch -> {
                     val startMs = System.currentTimeMillis()
-                    repository.addMessage("USER", input, "FAST")
                     val res = ControlActionEngine.openGoogleSearch(appCtx, fast.query)
                     val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
-                    repository.addMessage("ASSISTANT", res.evidence, "FAST", "deterministic-intent", elapsed)
-                    repository.recordTelemetry("CONTROL", "GOOGLE_SEARCH", elapsed, if (res.succeeded) "OK" else "ERROR")
-                    repository.logAudit(
-                        "FAST_COMMAND", "Google search: ${fast.query}",
-                        if (GuardianBus.emergencyHalted.value) PermissionDecision.BLOCKED_BY_MODE.name else PermissionDecision.ALLOWED.name,
-                        "GOOGLE_SEARCH", res.target, if (res.succeeded) "Opened" else "Failed", res.evidence, corrId,
-                    )
                     _transient.value = _transient.value.copy(
                         coreState = if (res.succeeded) OpticalCoreState.VERIFIED else OpticalCoreState.WARNING,
                         statusBanner = if (res.succeeded) res.evidence else null,
@@ -476,20 +473,25 @@ class MainViewModel(
                     )
                     soundEngine.play(if (res.succeeded) SoundCue.VERIFIED_OK else SoundCue.ERROR_TONE, profile.soundEnabled, presence)
                     voiceEngine.speak(res.evidence, profile.voiceEnabled, presence, lang, currentPronunciations())
+                    val blocked = GuardianBus.emergencyHalted.value
+                    viewModelScope.launch {
+                        runCatching {
+                            repository.addMessage("USER", input, "FAST")
+                            repository.addMessage("ASSISTANT", res.evidence, "FAST", "deterministic-intent", elapsed)
+                            repository.recordTelemetry("CONTROL", "GOOGLE_SEARCH", elapsed, if (res.succeeded) "OK" else "ERROR")
+                            repository.logAudit(
+                                "FAST_COMMAND", "Google search: ${fast.query}",
+                                if (blocked) PermissionDecision.BLOCKED_BY_MODE.name else PermissionDecision.ALLOWED.name,
+                                "GOOGLE_SEARCH", res.target, if (res.succeeded) "Opened" else "Failed", res.evidence, corrId,
+                            )
+                        }
+                    }
                     return@launch
                 }
                 is FastCommandResult.OpenApp -> {
                     val startMs = System.currentTimeMillis()
-                    repository.addMessage("USER", input, "FAST")
                     val res = ControlActionEngine.openInstalledApp(appCtx, fast.appName)
                     val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
-                    repository.addMessage("ASSISTANT", res.evidence, "FAST", "deterministic-intent", elapsed)
-                    repository.recordTelemetry("CONTROL", "OPEN_APP", elapsed, if (res.succeeded) "OK" else "ERROR")
-                    repository.logAudit(
-                        "FAST_COMMAND", "Open app: ${fast.appName}",
-                        if (GuardianBus.emergencyHalted.value) PermissionDecision.BLOCKED_BY_MODE.name else PermissionDecision.ALLOWED.name,
-                        "OPEN_APP", res.target, if (res.succeeded) "Opened" else "Failed", res.evidence, corrId,
-                    )
                     _transient.value = _transient.value.copy(
                         coreState = if (res.succeeded) OpticalCoreState.VERIFIED else OpticalCoreState.WARNING,
                         statusBanner = if (res.succeeded) res.evidence else null,
@@ -497,6 +499,19 @@ class MainViewModel(
                     )
                     soundEngine.play(if (res.succeeded) SoundCue.VERIFIED_OK else SoundCue.ERROR_TONE, profile.soundEnabled, presence)
                     voiceEngine.speak(res.evidence, profile.voiceEnabled, presence, lang, currentPronunciations())
+                    val blocked = GuardianBus.emergencyHalted.value
+                    viewModelScope.launch {
+                        runCatching {
+                            repository.addMessage("USER", input, "FAST")
+                            repository.addMessage("ASSISTANT", res.evidence, "FAST", "deterministic-intent", elapsed)
+                            repository.recordTelemetry("CONTROL", "OPEN_APP", elapsed, if (res.succeeded) "OK" else "ERROR")
+                            repository.logAudit(
+                                "FAST_COMMAND", "Open app: ${fast.appName}",
+                                if (blocked) PermissionDecision.BLOCKED_BY_MODE.name else PermissionDecision.ALLOWED.name,
+                                "OPEN_APP", res.target, if (res.succeeded) "Opened" else "Failed", res.evidence, corrId,
+                            )
+                        }
+                    }
                     return@launch
                 }
                 FastCommandResult.NotFastPath -> Unit
