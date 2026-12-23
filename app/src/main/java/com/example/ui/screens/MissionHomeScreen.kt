@@ -28,8 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -40,12 +39,15 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.ImageSearch
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
-import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material.icons.outlined.Today
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilterChip
@@ -63,22 +65,32 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.core.ControlActionId
 import com.example.core.CoreTheme
+import com.example.core.DeviceReadingsReader
+import com.example.core.DeviceReadingsSnapshot
 import com.example.core.InterfaceMode
 import com.example.core.OpticalCoreState
 import com.example.core.PredictedRisk
@@ -94,13 +106,25 @@ import com.example.data.SponsorDeal
 import com.example.ui.TransientUiState
 import com.example.ui.components.AdaptiveVisualCard
 import com.example.ui.components.ControlActionsLauncherCard
+import com.example.ui.components.HudBottomDock
+import com.example.ui.components.HudDockItem
+import com.example.ui.components.HudGlassPanel
+import com.example.ui.components.HudHoloTelemetryPanel
+import com.example.ui.components.HudPanelHeader
+import com.example.ui.components.HudResearchGraph
+import com.example.ui.components.HudSystemStatusPanel
+import com.example.ui.components.HudTodayTimelinePanel
+import com.example.ui.components.HudTopCrown
+import com.example.ui.components.HudVisorFrame
 import com.example.ui.components.OpticalCore
 import com.example.ui.components.StatusPill
+import com.example.ui.components.rememberHudPalette
 import com.example.ui.theme.ItachiTokens
+import com.example.ui.theme.OxaniumFamily
 import com.example.voice.LiveVoiceState
 import com.example.voice.LiveVoiceStatus
 import com.example.voice.VoiceStatus
-import java.util.Locale
+import kotlinx.coroutines.delay
 
 @Composable
 fun MissionHomeScreen(
@@ -137,10 +161,28 @@ fun MissionHomeScreen(
     var commandText by remember { mutableStateOf("") }
     var pendingImageQuestion by remember { mutableStateOf("") }
     var micNotice by remember { mutableStateOf<String?>(null) }
+    var showTodayPanel by remember { mutableStateOf(false) }
+    var showSystemPanel by remember { mutableStateOf(false) }
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var readings by remember { mutableStateOf(DeviceReadingsSnapshot()) }
+    val composerFocus = remember { FocusRequester() }
+
     val semantic = ItachiTokens.colors
+    val deepFocus = transient.forceDeepMode
+    val hudPalette = rememberHudPalette(deepFocus)
     val coreTheme = safeEnum(profile.coreTheme, CoreTheme.ORIGINAL)
     val presence = safeEnum(profile.presenceMode, PresenceMode.NORMAL)
     val listState = rememberLazyListState()
+
+    // Read real hardware telemetry & update clock smoothly (never fake values)
+    LaunchedEffect(Unit) {
+        readings = DeviceReadingsReader.read(context)
+        while (true) {
+            delay(5_000L)
+            nowMillis = System.currentTimeMillis()
+            readings = DeviceReadingsReader.read(context, readings.memoryHistory)
+        }
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -192,223 +234,226 @@ fun MissionHomeScreen(
         liveVoiceStatus.state == LiveVoiceState.THINKING -> OpticalCoreState.FAST_THINKING
         liveVoiceStatus.state == LiveVoiceState.CONNECTING -> OpticalCoreState.FAST_THINKING
         liveVoiceStatus.state == LiveVoiceState.INTERRUPTED -> OpticalCoreState.INTERRUPTED
-        transient.aiBusy && transient.forceDeepMode -> OpticalCoreState.DEEP_REASONING
+        transient.aiBusy && deepFocus -> OpticalCoreState.DEEP_REASONING
+        deepFocus -> OpticalCoreState.DEEP_REASONING
         transient.aiBusy -> OpticalCoreState.FAST_THINKING
         else -> transient.coreState
     }
 
-    val statusDotColor = when {
-        emergencyHalted -> MaterialTheme.colorScheme.error
-        voiceActive -> MaterialTheme.colorScheme.primary
-        transient.aiReady == true -> semantic.verified
-        transient.aiReady == false -> MaterialTheme.colorScheme.error
-        else -> semantic.warning
-    }
+    val showLiveTranscript = liveVoiceStatus.isActive ||
+        liveVoiceStatus.inputTranscript.isNotBlank() ||
+        liveVoiceStatus.outputTranscript.isNotBlank() ||
+        voiceStatus.partialTranscript.isNotBlank() ||
+        liveVoiceStatus.state == LiveVoiceState.FALLBACK_TTS
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        // Minimal, airy header bar
-        Row(
+    HudVisorFrame(deepFocus = deepFocus) {
+        Column(
             modifier = Modifier
-                .widthIn(max = 720.dp)
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .fillMaxSize()
+                .imePadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "Ira",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(statusDotColor),
-                    )
-                }
+            // Exact reverse-engineered ITACHI Crown Plate + Clock Pod + Status Tags
+            HudTopCrown(
+                assistantName = "IRA",
+                micOpen = voiceActive,
+                voiceLabel = when {
+                    liveVoiceStatus.isActive -> "Live · ${liveVoiceStatus.state.label}"
+                    voiceStatus.listening -> "Listening"
+                    voiceStatus.speaking -> "Speaking"
+                    else -> "Mic closed"
+                },
+                batteryPercent = readings.batteryPercent,
+                batteryCharging = readings.batteryCharging,
+                coreOnline = transient.aiReady != false && !emergencyHalted,
+                deepFocus = deepFocus,
+                nowMillis = nowMillis,
+                modifier = Modifier
+                    .widthIn(max = 720.dp)
+                    .padding(top = 4.dp),
+            )
+
+            // Compact HUD utility bar (Theme, Permissions, Emergency Stop, Clear)
+            Row(
+                modifier = Modifier
+                    .widthIn(max = 720.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     text = when {
-                        liveVoiceStatus.isActive -> "Live · ${liveVoiceStatus.selectedVoice} (${liveVoiceStatus.state.label})"
+                        deepFocus -> "DEEP FOCUS · gemini-4-hydrogen"
                         transient.lastModelUsed.isNotBlank() -> "${transient.lastModelUsed} · ${transient.lastLatencyMs}ms"
-                        else -> if (connectedMcpCount > 0) "Ready · $connectedMcpCount MCP server(s)" else presence.label
+                        connectedMcpCount > 0 -> "READY · $connectedMcpCount MCP SERVER(S)"
+                        else -> if (presence.suppressSpeech) presence.label.uppercase() else "READY · gemini-3.5-flash-lite"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (deepFocus) hudPalette.hot else hudPalette.muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
-            }
-            IconButton(
-                onClick = onToggleDarkTheme,
-                modifier = Modifier.testTag("toggle_theme_button"),
-            ) {
-                Icon(
-                    imageVector = if (profile.darkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                    contentDescription = if (profile.darkTheme) "Switch to light theme" else "Switch to dark theme",
-                )
-            }
-            IconButton(
-                onClick = onOpenPermissions,
-                modifier = Modifier.testTag("open_permissions_button"),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Shield,
-                    contentDescription = "Permissions",
-                )
-            }
-            IconButton(
-                onClick = onEmergencyStop,
-                colors = IconButtonDefaults.iconButtonColors(
-                    contentColor = if (emergencyHalted || transient.aiBusy || voiceActive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-                modifier = Modifier.testTag("header_emergency_stop_button"),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.StopCircle,
-                    contentDescription = stringResource(R.string.cd_emergency_stop),
-                )
-            }
-            if (messages.isNotEmpty()) {
                 IconButton(
-                    onClick = onClearChat,
-                    modifier = Modifier.testTag("clear_chat_button"),
+                    onClick = onToggleDarkTheme,
+                    modifier = Modifier.testTag("toggle_theme_button"),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = "Clear conversation",
+                        imageVector = if (profile.darkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                        contentDescription = if (profile.darkTheme) "Switch to light theme" else "Switch to dark theme",
+                        tint = hudPalette.hot,
+                        modifier = Modifier.size(19.dp),
                     )
                 }
-            }
-        }
-
-        // Scrollable core + live transcript + conversation feed
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .widthIn(max = 720.dp)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            val showLiveTranscript = liveVoiceStatus.isActive ||
-                liveVoiceStatus.inputTranscript.isNotBlank() ||
-                liveVoiceStatus.outputTranscript.isNotBlank() ||
-                voiceStatus.partialTranscript.isNotBlank() ||
-                liveVoiceStatus.state == LiveVoiceState.FALLBACK_TTS
-            item(key = "optical_core_section") {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                IconButton(
+                    onClick = onOpenPermissions,
+                    modifier = Modifier.testTag("open_permissions_button"),
                 ) {
-                    OpticalCore(
-                        coreTheme = coreTheme,
-                        state = displayCoreState,
-                        size = if (messages.isEmpty() && !showLiveTranscript) 164.dp else 104.dp,
-                        reducedMotion = profile.reducedMotion,
-                        onTap = { triggerVoiceWithPermission() },
-                        onLongPress = onToggleDeepMode,
-                        modifier = Modifier.testTag("optical_core_button"),
+                    Icon(
+                        imageVector = Icons.Outlined.Shield,
+                        contentDescription = "Permissions",
+                        tint = hudPalette.hot,
+                        modifier = Modifier.size(19.dp),
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                }
+                IconButton(
+                    onClick = onEmergencyStop,
+                    colors = IconButtonDefaults.iconButtonColors(
+                        contentColor = if (emergencyHalted || transient.aiBusy || voiceActive) MaterialTheme.colorScheme.error else hudPalette.muted,
+                    ),
+                    modifier = Modifier.testTag("header_emergency_stop_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.StopCircle,
+                        contentDescription = stringResource(R.string.cd_emergency_stop),
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                if (messages.isNotEmpty()) {
+                    IconButton(
+                        onClick = onClearChat,
+                        modifier = Modifier.testTag("clear_chat_button"),
                     ) {
-                        StatusPill(
-                            text = when {
-                                liveVoiceStatus.state == LiveVoiceState.CONNECTING -> "CONNECTING LIVE"
-                                liveVoiceStatus.state == LiveVoiceState.LISTENING || voiceStatus.listening -> "LISTENING"
-                                liveVoiceStatus.state == LiveVoiceState.SPEAKING || voiceStatus.speaking -> "SPEAKING"
-                                liveVoiceStatus.state == LiveVoiceState.INTERRUPTED -> "INTERRUPTED"
-                                liveVoiceStatus.state == LiveVoiceState.FALLBACK_TTS -> "TTS FALLBACK"
-                                transient.aiBusy -> if (transient.forceDeepMode) "DEEP THINKING" else "THINKING"
-                                transient.forceDeepMode -> "DEEP ARMED"
-                                else -> "READY"
-                            },
-                            tint = when {
-                                liveVoiceStatus.state == LiveVoiceState.INTERRUPTED -> semantic.warning
-                                liveVoiceStatus.state == LiveVoiceState.FALLBACK_TTS -> semantic.warning
-                                coreTheme == CoreTheme.THEMED_SHARINGAN && transient.forceDeepMode -> semantic.opticalCrimson
-                                voiceActive || transient.aiBusy -> MaterialTheme.colorScheme.primary
-                                else -> semantic.verified
-                            },
-                        )
-                        FilterChip(
-                            selected = presence.suppressSpeech,
-                            onClick = onCyclePresence,
-                            label = { Text(presence.label) },
-                            modifier = Modifier.testTag("presence_mode_chip"),
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = "Clear conversation",
+                            tint = hudPalette.muted,
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                 }
             }
 
-            if (showLiveTranscript) {
-                item(key = "live_transcript_section") {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 1.dp,
-                        border = BorderStroke(
-                            1.dp,
-                            if (liveVoiceStatus.state == LiveVoiceState.FALLBACK_TTS) semantic.warning.copy(alpha = 0.4f)
-                            else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("live_transcript_card"),
+            // Main scrollable cockpit stage
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .widthIn(max = 720.dp)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                // Hero Oculus & Dial
+                item(key = "optical_core_section") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        OpticalCore(
+                            coreTheme = coreTheme,
+                            state = displayCoreState,
+                            size = if (messages.isEmpty() && !showLiveTranscript && !showTodayPanel && !showSystemPanel) 198.dp else 112.dp,
+                            reducedMotion = profile.reducedMotion,
+                            onTap = { triggerVoiceWithPermission() },
+                            onLongPress = onToggleDeepMode,
+                            modifier = Modifier.testTag("optical_core_button"),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            StatusPill(
+                                text = when {
+                                    liveVoiceStatus.state == LiveVoiceState.CONNECTING -> "CONNECTING LIVE"
+                                    liveVoiceStatus.state == LiveVoiceState.LISTENING || voiceStatus.listening -> "LISTENING"
+                                    liveVoiceStatus.state == LiveVoiceState.SPEAKING || voiceStatus.speaking -> "SPEAKING"
+                                    liveVoiceStatus.state == LiveVoiceState.INTERRUPTED -> "INTERRUPTED"
+                                    liveVoiceStatus.state == LiveVoiceState.FALLBACK_TTS -> "TTS FALLBACK"
+                                    transient.aiBusy -> if (deepFocus) "DEEP THINKING" else "THINKING"
+                                    deepFocus -> "DEEP FOCUS"
+                                    else -> "READY"
+                                },
+                                tint = when {
+                                    liveVoiceStatus.state == LiveVoiceState.INTERRUPTED ||
+                                        liveVoiceStatus.state == LiveVoiceState.FALLBACK_TTS -> semantic.warning
+                                    deepFocus -> hudPalette.accent
+                                    voiceActive || transient.aiBusy -> hudPalette.hot
+                                    else -> semantic.verified
+                                },
+                            )
+                            FilterChip(
+                                selected = presence.suppressSpeech,
+                                onClick = onCyclePresence,
+                                label = { Text(presence.label) },
+                                modifier = Modifier.testTag("presence_mode_chip"),
+                            )
+                        }
+                    }
+                }
+
+                // Live Voice Transcript Panel (exact HUD chamfered style)
+                if (showLiveTranscript) {
+                    item(key = "live_transcript_section") {
+                        HudGlassPanel(
+                            deepFocus = deepFocus,
+                            chamfer = 11.dp,
+                            showGrid = false,
+                            contentPadding = 12.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("live_transcript_card"),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
                                     Icons.Outlined.GraphicEq,
                                     contentDescription = null,
-                                    tint = if (liveVoiceStatus.state == LiveVoiceState.FALLBACK_TTS) semantic.warning else MaterialTheme.colorScheme.primary,
+                                    tint = if (liveVoiceStatus.state == LiveVoiceState.FALLBACK_TTS) semantic.warning else hudPalette.hot,
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     text = if (liveVoiceStatus.state == LiveVoiceState.FALLBACK_TTS) {
-                                        "Android TTS Fallback"
+                                        "ANDROID TTS FALLBACK"
                                     } else {
-                                        "Gemini Live · ${liveVoiceStatus.selectedVoice}"
+                                        "GEMINI LIVE · ${liveVoiceStatus.selectedVoice.uppercase()}"
                                     },
-                                    style = MaterialTheme.typography.labelMedium,
+                                    fontFamily = OxaniumFamily,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 1.sp,
+                                    color = hudPalette.ink,
                                     modifier = Modifier.weight(1f),
                                 )
                                 if (voiceActive) {
-                                    TextButton(onClick = onStopAudio) {
-                                        Text("Stop")
-                                    }
+                                    TextButton(onClick = onStopAudio) { Text("Stop") }
                                 }
                             }
+                            Spacer(Modifier.height(4.dp))
                             val userLine = liveVoiceStatus.inputTranscript.ifBlank { voiceStatus.partialTranscript }
                             if (userLine.isNotBlank()) {
                                 Text(
                                     text = "You: $userLine",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = hudPalette.hot,
                                 )
                             }
                             if (liveVoiceStatus.outputTranscript.isNotBlank()) {
                                 Text(
                                     text = "Ira: ${liveVoiceStatus.outputTranscript}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = hudPalette.ink,
                                 )
                             }
                             if (liveVoiceStatus.state == LiveVoiceState.FALLBACK_TTS && !liveVoiceStatus.lastError.isNullOrBlank()) {
@@ -421,179 +466,208 @@ fun MissionHomeScreen(
                         }
                     }
                 }
-            }
 
-            if (transient.activeMode != InterfaceMode.AMBIENT) {
-                item(key = "overview_section") {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 1.dp,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
+                // On-demand ITACHI Cockpit Panels: Today Timeline & System/Holo Telemetry
+                if (showTodayPanel) {
+                    item(key = "hud_today_panel") {
+                        HudTodayTimelinePanel(
+                            tasks = tasks,
+                            deepFocus = deepFocus,
+                            nowMillis = nowMillis,
+                            onClose = { showTodayPanel = false },
+                        )
+                    }
+                }
+                if (showSystemPanel) {
+                    item(key = "hud_system_panel") {
+                        HudSystemStatusPanel(
+                            readings = readings,
+                            deepFocus = deepFocus,
+                            onClose = { showSystemPanel = false },
+                        )
+                    }
+                    item(key = "hud_holo_panel") {
+                        HudHoloTelemetryPanel(
+                            readings = readings,
+                            deepFocus = deepFocus,
+                        )
+                    }
+                }
+
+                // Compact HUD Overview + Real Metrics
+                if (transient.activeMode != InterfaceMode.AMBIENT) {
+                    item(key = "overview_section") {
+                        HudGlassPanel(
+                            deepFocus = deepFocus,
+                            chamfer = 12.dp,
+                            contentPadding = 12.dp,
+                        ) {
+                            HudPanelHeader(
+                                title = if (transient.activeMode == InterfaceMode.MISSION) "Briefing" else transient.activeMode.label,
+                                rightLabel = if (storage != null) "${String.format("%.0f", storage.freeGb)} GB free" else null,
+                                deepFocus = deepFocus,
+                            )
+                            Spacer(Modifier.height(6.dp))
                             Text(
                                 text = if (transient.activeMode == InterfaceMode.MISSION) greeting
-                                else "${transient.activeMode.label} — ${transient.activeMode.summary}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                else transient.activeMode.summary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = hudPalette.ink,
                             )
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(8.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                MetricBadge("Tasks", openTasks.toString(), Modifier.weight(1f))
-                                MetricBadge("Pipeline", activeVideos.toString(), Modifier.weight(1f))
-                                MetricBadge("Sponsors", pendingDeals.toString(), Modifier.weight(1f))
-                                if (storage != null) {
-                                    MetricBadge(
-                                        label = "Free",
-                                        value = String.format(Locale.US, "%.0fG", storage.freeGb),
-                                        modifier = Modifier.weight(1f),
-                                    )
+                                HudStatCell("TASKS", openTasks.toString(), deepFocus, Modifier.weight(1f))
+                                HudStatCell("PIPELINE", activeVideos.toString(), deepFocus, Modifier.weight(1f))
+                                HudStatCell("DEALS", pendingDeals.toString(), deepFocus, Modifier.weight(1f))
+                                if (readings.batteryPercent >= 0) {
+                                    HudStatCell("BATT", "${readings.batteryPercent}%", deepFocus, Modifier.weight(1f))
                                 }
                             }
                         }
                     }
-                }
 
-                item(key = "mode_chips_section") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        InterfaceMode.entries.forEach { mode ->
-                            FilterChip(
-                                selected = transient.activeMode == mode,
-                                onClick = { onSelectMode(mode) },
-                                label = { Text(mode.label) },
-                                modifier = Modifier.testTag("mode_chip_${mode.name.lowercase()}"),
+                    item(key = "mode_chips_section") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            InterfaceMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = transient.activeMode == mode,
+                                    onClick = { onSelectMode(mode) },
+                                    label = { Text(mode.label) },
+                                    modifier = Modifier.testTag("mode_chip_${mode.name.lowercase()}"),
+                                )
+                            }
+                        }
+                    }
+
+                    if (transient.activeMode == InterfaceMode.EXECUTION || transient.activeWorkflowSteps.isNotEmpty()) {
+                        item(key = "workflow_actions_section") {
+                            ControlActionsLauncherCard(
+                                activeSteps = transient.activeWorkflowSteps,
+                                onLaunchAction = onLaunchAction,
+                            )
+                        }
+                    }
+                    if (risks.isNotEmpty() && transient.activeMode in listOf(InterfaceMode.MISSION, InterfaceMode.FOCUS)) {
+                        item(key = "risk_radar_section") {
+                            RiskRadarCard(
+                                risks = risks.take(3),
+                                onQuickAddTask = onQuickAddTask,
                             )
                         }
                     }
                 }
 
-                if (transient.activeMode == InterfaceMode.EXECUTION || transient.activeWorkflowSteps.isNotEmpty()) {
-                    item(key = "workflow_actions_section") {
-                        ControlActionsLauncherCard(
-                            activeSteps = transient.activeWorkflowSteps,
-                            onLaunchAction = onLaunchAction,
-                        )
+                if (micNotice != null) {
+                    item(key = "mic_notice") {
+                        Surface(
+                            shape = CutCornerShape(8.dp),
+                            color = semantic.warningContainer,
+                            border = BorderStroke(1.dp, semantic.warning.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = micNotice.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
                     }
                 }
-                if (risks.isNotEmpty() && transient.activeMode in listOf(InterfaceMode.MISSION, InterfaceMode.FOCUS)) {
-                    item(key = "risk_radar_section") {
-                        RiskRadarCard(
-                            risks = risks.take(3),
-                            onQuickAddTask = onQuickAddTask,
-                        )
+
+                itemsIndexed(messages, key = { idx, it -> it.id.ifBlank { "msg_$idx" } }) { _, msg ->
+                    ConversationHudItem(
+                        message = msg,
+                        deepFocus = deepFocus,
+                        suggestedTask = if (msg == messages.lastOrNull() && msg.role == "ASSISTANT") {
+                            transient.lastSuggestedTask
+                        } else "",
+                        onCreateSuggestedTask = onQuickAddTask,
+                    )
+                }
+
+                if (transient.aiBusy) {
+                    item(key = "ai_busy_indicator") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = if (deepFocus) "REASONING DEEPLY · gemini-4-hydrogen…" else "PROCESSING · gemini-3.5-flash-lite…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = hudPalette.hot,
+                            )
+                            LinearProgressIndicator(
+                                color = hudPalette.accent,
+                                trackColor = hudPalette.accent.copy(alpha = 0.16f),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                 }
             }
 
-            if (micNotice != null) {
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = semantic.warningContainer,
-                        border = BorderStroke(1.dp, semantic.warning.copy(alpha = 0.4f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = micNotice.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(12.dp),
-                        )
-                    }
-                }
-            }
-
-            itemsIndexed(messages, key = { idx, it -> it.id.ifBlank { "msg_$idx" } }) { _, msg ->
-                ConversationItem(
-                    message = msg,
-                    suggestedTask = if (msg == messages.lastOrNull() && msg.role == "ASSISTANT") {
-                        transient.lastSuggestedTask
-                    } else "",
-                    onCreateSuggestedTask = onQuickAddTask,
-                )
-            }
-
-            if (transient.aiBusy) {
-                item {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = if (transient.forceDeepMode) "Thinking deeply (gemini-4-hydrogen)…" else "Thinking (gemini-3.5-flash-lite)…",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                }
-            }
-        }
-
-        // One-hand bottom dock: concise quick chips + sleek composer + prominent voice button
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 2.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
+            // Glass Typing Strip (exact match to Typing.cs in techgptoffical/ITACHI)
             Column(
                 modifier = Modifier
                     .widthIn(max = 720.dp)
                     .fillMaxWidth()
-                    .padding(top = 6.dp, bottom = 10.dp),
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     AssistChip(
                         onClick = { onSubmitCommand("What should I do today") },
                         label = { Text("Brief") },
-                        leadingIcon = { Icon(Icons.Outlined.Bolt, null, Modifier.size(16.dp)) },
+                        leadingIcon = { Icon(Icons.Outlined.Bolt, null, Modifier.size(15.dp)) },
                     )
                     AssistChip(
                         onClick = onPlanDay,
                         enabled = !transient.aiBusy,
                         label = { Text("Plan day") },
-                        leadingIcon = { Icon(Icons.Outlined.CalendarToday, null, Modifier.size(16.dp)) },
+                        leadingIcon = { Icon(Icons.Outlined.CalendarToday, null, Modifier.size(15.dp)) },
                         modifier = Modifier.testTag("plan_day_chip"),
                     )
                     AssistChip(
                         onClick = onOpenOverlayPanel,
                         label = { Text("Overlay") },
-                        leadingIcon = { Icon(Icons.Outlined.PictureInPictureAlt, null, Modifier.size(16.dp)) },
+                        leadingIcon = { Icon(Icons.Outlined.PictureInPictureAlt, null, Modifier.size(15.dp)) },
                         modifier = Modifier.testTag("open_overlay_panel_button"),
-                    )
-                    AssistChip(
-                        onClick = onToggleDeepMode,
-                        label = { Text(if (transient.forceDeepMode) "Deep ON" else "Deep") },
-                        leadingIcon = { Icon(Icons.Outlined.Psychology, null, Modifier.size(16.dp)) },
                     )
                 }
 
+                // Glowing bottom-line glass composer
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                        .drawBehind {
+                            drawRect(hudPalette.glassBottom.copy(alpha = 0.88f))
+                            drawLine(
+                                color = hudPalette.accent,
+                                start = Offset(0f, size.height - 1.dp.toPx()),
+                                end = Offset(size.width, size.height - 1.dp.toPx()),
+                                strokeWidth = 2.dp.toPx(),
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     IconButton(
                         onClick = {
@@ -609,7 +683,8 @@ fun MissionHomeScreen(
                         Icon(
                             imageVector = Icons.Outlined.ImageSearch,
                             contentDescription = "Attach image for visual analysis",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = hudPalette.hot,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                     OutlinedTextField(
@@ -619,17 +694,21 @@ fun MissionHomeScreen(
                             Text(
                                 text = stringResource(R.string.command_hint),
                                 style = MaterialTheme.typography.bodySmall,
+                                color = hudPalette.muted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(24.dp),
+                        shape = CutCornerShape(6.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            focusedTextColor = hudPalette.ink,
+                            unfocusedTextColor = hudPalette.ink,
+                            cursorColor = hudPalette.hot,
                         ),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = {
@@ -640,6 +719,7 @@ fun MissionHomeScreen(
                         }),
                         modifier = Modifier
                             .weight(1f)
+                            .focusRequester(composerFocus)
                             .testTag("command_input"),
                     )
                     if (commandText.isNotBlank()) {
@@ -654,7 +734,7 @@ fun MissionHomeScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.Send,
                                 contentDescription = stringResource(R.string.cd_send_command),
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     } else if (voiceActive) {
@@ -669,6 +749,7 @@ fun MissionHomeScreen(
                             Icon(
                                 imageVector = Icons.Outlined.StopCircle,
                                 contentDescription = stringResource(R.string.cd_stop_audio),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     } else {
@@ -679,103 +760,138 @@ fun MissionHomeScreen(
                             Icon(
                                 imageVector = Icons.Outlined.Mic,
                                 contentDescription = stringResource(R.string.cd_voice_input),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
                 }
             }
+
+            // Exact reverse-engineered ITACHI bottom floating chamfered dock!
+            HudBottomDock(
+                deepFocus = deepFocus,
+                modifier = Modifier
+                    .widthIn(max = 720.dp)
+                    .padding(bottom = 6.dp),
+                items = listOf(
+                    HudDockItem("talk", "Talk", Icons.Outlined.Mic, active = voiceActive, onClick = { triggerVoiceWithPermission() }),
+                    HudDockItem("type", "Type", Icons.Outlined.Keyboard, active = commandText.isNotBlank(), onClick = { composerFocus.requestFocus() }),
+                    HudDockItem("today", "Today", Icons.Outlined.Today, active = showTodayPanel, onClick = { showTodayPanel = !showTodayPanel }),
+                    HudDockItem("system", "System", Icons.Outlined.Memory, active = showSystemPanel, onClick = { showSystemPanel = !showSystemPanel }),
+                    HudDockItem("deep", "Deep", Icons.Outlined.Visibility, active = deepFocus, onClick = onToggleDeepMode),
+                    HudDockItem("stop", "Stop", Icons.Outlined.StopCircle, isDanger = emergencyHalted, onClick = onEmergencyStop),
+                ),
+            )
         }
     }
 }
 
 @Composable
-private fun MetricBadge(label: String, value: String, modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+private fun HudStatCell(
+    label: String,
+    value: String,
+    deepFocus: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val palette = rememberHudPalette(deepFocus)
+    Column(
+        modifier = modifier
+            .background(palette.accent.copy(alpha = 0.08f))
+            .padding(vertical = 6.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Column(
-            modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                text = label.uppercase(),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        Text(
+            text = value,
+            fontFamily = OxaniumFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 16.sp,
+            color = palette.hot,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 8.5.sp,
+            color = palette.muted,
+        )
     }
 }
 
 @Composable
-private fun ConversationItem(
+private fun ConversationHudItem(
     message: ChatMessage,
+    deepFocus: Boolean,
     suggestedTask: String,
     onCreateSuggestedTask: (String) -> Unit,
 ) {
     val isUser = message.role == "USER"
+    val palette = rememberHudPalette(deepFocus)
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
     ) {
-        Surface(
-            shape = RoundedCornerShape(
-                topStart = 18.dp,
-                topEnd = 18.dp,
-                bottomStart = if (isUser) 18.dp else 4.dp,
-                bottomEnd = if (isUser) 4.dp else 18.dp,
-            ),
-            color = if (isUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-            tonalElevation = if (isUser) 0.dp else 1.dp,
-            border = BorderStroke(
-                1.dp,
-                if (isUser) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-                else MaterialTheme.colorScheme.outlineVariant,
-            ),
-            modifier = Modifier.widthIn(max = 520.dp),
-        ) {
-            Column(modifier = Modifier.padding(13.dp)) {
-                if (!isUser) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        StatusPill(
-                            text = message.routingPath,
-                            tint = if (message.routingPath == "DEEP") ItachiTokens.colors.opticalCrimson
-                            else MaterialTheme.colorScheme.primary,
-                        )
-                        if (message.modelName.isNotBlank()) {
-                            Text(
-                                text = message.modelName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                }
+        if (isUser) {
+            Surface(
+                shape = CutCornerShape(8.dp),
+                color = palette.accent.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.52f)),
+                modifier = Modifier.widthIn(max = 520.dp),
+            ) {
                 Text(
                     text = message.text,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (isUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                    color = palette.ink,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                )
+            }
+        } else {
+            HudGlassPanel(
+                deepFocus = deepFocus || message.routingPath == "DEEP",
+                chamfer = 10.dp,
+                showGrid = false,
+                contentPadding = 11.dp,
+                modifier = Modifier.widthIn(max = 520.dp),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StatusPill(
+                        text = message.routingPath,
+                        tint = if (message.routingPath == "DEEP") palette.accent else palette.hot,
+                    )
+                    if (message.modelName.isNotBlank()) {
+                        Text(
+                            text = message.modelName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.muted,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    text = message.text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.ink,
                 )
             }
         }
+
         val hasVisibleCard = !isUser &&
             message.cardType.isNotBlank() &&
             message.cardType != "NONE" &&
             !(message.cardType == "CHECKLIST" && message.cardItems.none { it.isNotBlank() })
+
         AnimatedVisibility(visible = hasVisibleCard) {
             Column {
                 Spacer(Modifier.height(6.dp))
+                if (message.cardType in listOf("COMPARISON", "RESEARCH", "FACT") && message.cardItems.size >= 2) {
+                    HudResearchGraph(
+                        title = message.cardTitle,
+                        items = message.cardItems,
+                        deepFocus = deepFocus,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
                 AdaptiveVisualCard(
                     cardType = message.cardType,
                     title = message.cardTitle,
@@ -797,88 +913,45 @@ private fun RiskRadarCard(
     onQuickAddTask: (String) -> Unit,
 ) {
     val semantic = ItachiTokens.colors
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, semantic.warning.copy(alpha = 0.35f)),
+    HudGlassPanel(
+        deepFocus = risks.any { it.severity == RiskSeverity.CRITICAL },
+        chamfer = 11.dp,
+        showGrid = false,
+        contentPadding = 12.dp,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("risk_radar_card"),
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        HudPanelHeader(
+            title = "Risk Radar",
+            rightLabel = "${risks.size} active",
+            rightAccentAmber = true,
+            deepFocus = risks.any { it.severity == RiskSeverity.CRITICAL },
+        )
+        Spacer(Modifier.height(8.dp))
+        risks.forEach { risk ->
+            val tint = when (risk.severity) {
+                RiskSeverity.CRITICAL -> MaterialTheme.colorScheme.error
+                RiskSeverity.WARNING -> semantic.warning
+                RiskSeverity.INFO -> MaterialTheme.colorScheme.primary
+            }
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.WarningAmber,
-                    contentDescription = "Risk Radar",
-                    tint = semantic.warning,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = "Risk Radar",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                StatusPill(
-                    text = "${risks.size} active",
-                    tint = if (risks.any { it.severity == RiskSeverity.CRITICAL }) MaterialTheme.colorScheme.error else semantic.warning,
-                )
-            }
-            risks.forEach { risk ->
-                val tint = when (risk.severity) {
-                    RiskSeverity.CRITICAL -> MaterialTheme.colorScheme.error
-                    RiskSeverity.WARNING -> semantic.warning
-                    RiskSeverity.INFO -> MaterialTheme.colorScheme.primary
+                Icon(Icons.Outlined.WarningAmber, null, tint = tint, modifier = Modifier.size(16.dp))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(risk.title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+                    Text(risk.evidence, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                StatusPill(text = risk.severity.label.uppercase(), tint = tint)
-                                Text(
-                                    text = risk.title,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
-                            Text(
-                                text = risk.evidence,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = risk.proposedSolution,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        if (risk.quickTaskTitle.isNotBlank()) {
-                            TextButton(
-                                onClick = { onQuickAddTask(risk.quickTaskTitle) },
-                                modifier = Modifier.testTag("risk_fix_${risk.id}"),
-                            ) {
-                                Text("Fix")
-                            }
-                        }
-                    }
+                if (risk.quickTaskTitle.isNotBlank()) {
+                    TextButton(
+                        onClick = { onQuickAddTask(risk.quickTaskTitle) },
+                        modifier = Modifier.testTag("risk_fix_${risk.id}"),
+                    ) { Text("Fix") }
                 }
             }
         }

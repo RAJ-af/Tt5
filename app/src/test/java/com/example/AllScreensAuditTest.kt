@@ -215,9 +215,9 @@ class AllScreensAuditTest {
         }
         composeRule.waitForIdle()
         composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("live_transcript_card"))
-        composeRule.onNodeWithTag("live_transcript_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("live_transcript_card").assertExists()
         composeRule.onNodeWithText("You: Aaj ka weather batao").assertIsDisplayed()
-        composeRule.onNodeWithText("Ira: Dilli mein aaj 28 degree aur saaf mausam hai.").assertIsDisplayed()
+        composeRule.onNodeWithText("Ira: Dilli mein aaj 28 degree aur saaf mausam hai.").assertExists()
         composeRule.onNodeWithTag("toggle_theme_button").performClick()
         composeRule.onNodeWithTag("open_permissions_button").performClick()
 

@@ -1,7 +1,7 @@
 package com.example.ui.theme
 
 import android.app.Activity
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
@@ -23,9 +23,14 @@ data class ItachiSemanticColors(
     val warning: Color,
     val warningContainer: Color,
     val opticalAccent: Color,
+    val opticalHot: Color,
+    val opticalGold: Color,
     val opticalCrimson: Color,
     val subtleBorder: Color,
     val glassSurface: Color,
+    val glassTintTop: Color,
+    val glassTintBottom: Color,
+    val visorBg: Color,
     val isDark: Boolean,
 )
 
@@ -35,9 +40,14 @@ private val DarkSemantic = ItachiSemanticColors(
     warning = AmberWarning,
     warningContainer = AmberTintDark,
     opticalAccent = CyanAccent,
+    opticalHot = CyanHotIce,
+    opticalGold = FocusGold,
     opticalCrimson = CrimsonOptical,
     subtleBorder = GraphiteOutlineSubtle,
     glassSurface = GraphiteGlass,
+    glassTintTop = Color(0xCC062244),
+    glassTintBottom = Color(0xCC020B17),
+    visorBg = ObsidianBg,
     isDark = true,
 )
 
@@ -47,9 +57,14 @@ private val LightSemantic = ItachiSemanticColors(
     warning = LightAmber,
     warningContainer = LightAmberTint,
     opticalAccent = LightCyanPrimary,
+    opticalHot = Color(0xFF0284C7),
+    opticalGold = Color(0xFFD97706),
     opticalCrimson = CrimsonOptical,
     subtleBorder = LightOutlineSubtle,
-    glassSurface = Color(0xE6FFFFFF),
+    glassSurface = Color(0xF0FFFFFF),
+    glassTintTop = Color(0xF5F4F9FF),
+    glassTintBottom = Color(0xF0E6EFF9),
+    visorBg = LightIceBg,
     isDark = false,
 )
 
@@ -59,8 +74,8 @@ private val DarkColors = darkColorScheme(
     primary = CyanAccent,
     onPrimary = ObsidianBg,
     primaryContainer = CyanTintDark,
-    onPrimaryContainer = CyanAccent,
-    secondary = IceWhite,
+    onPrimaryContainer = CyanHotIce,
+    secondary = CyanHotIce,
     onSecondary = ObsidianBg,
     secondaryContainer = GraphiteElevated,
     onSecondaryContainer = IceWhite,
@@ -81,17 +96,17 @@ private val DarkColors = darkColorScheme(
     outline = GraphiteOutline,
     outlineVariant = GraphiteOutlineSubtle,
     surfaceContainerLowest = ObsidianBg,
-    surfaceContainerLow = GraphiteSurface,
-    surfaceContainer = Color(0xFF141A24),
-    surfaceContainerHigh = GraphiteElevated,
-    surfaceContainerHighest = Color(0xFF1F2937),
+    surfaceContainerLow = Color(0xFF040C18),
+    surfaceContainer = Color(0xFF061326),
+    surfaceContainerHigh = Color(0xFF091A33),
+    surfaceContainerHighest = Color(0xFF0E2340),
 )
 
 private val LightColors = lightColorScheme(
     primary = LightCyanPrimary,
     onPrimary = Color.White,
     primaryContainer = LightCyanTint,
-    onPrimaryContainer = Color(0xFF0C4A6E),
+    onPrimaryContainer = Color(0xFF063A69),
     secondary = LightGraphiteInk,
     onSecondary = Color.White,
     secondaryContainer = LightSoftSurface,
@@ -114,17 +129,18 @@ private val LightColors = lightColorScheme(
     outlineVariant = LightOutlineSubtle,
     surfaceContainerLowest = Color.White,
     surfaceContainerLow = LightIceBg,
-    surfaceContainer = Color(0xFFEEF2F7),
+    surfaceContainer = Color(0xFFE5EEF7),
     surfaceContainerHigh = LightSoftSurface,
-    surfaceContainerHighest = Color(0xFFE2E8F0),
+    surfaceContainerHighest = Color(0xFFD8E4F0),
 )
 
+// Exact chamfered cut-corner geometry matching ps_glass in techgptoffical/ITACHI
 private val ItachiShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    extraSmall = CutCornerShape(4.dp),
+    small = CutCornerShape(8.dp),
+    medium = CutCornerShape(11.dp),
+    large = CutCornerShape(14.dp),
+    extraLarge = CutCornerShape(18.dp),
 )
 
 @Composable

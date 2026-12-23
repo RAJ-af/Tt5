@@ -618,33 +618,71 @@ private fun AuthenticatedItachiShell(
             }
 
             if (transient.overlaySheetOpen) {
+                val visorOn by FloatingBubbleService.visorActive.collectAsStateWithLifecycle()
                 ModalBottomSheet(onDismissRequest = { vm.setOverlaySheetOpen(false) }) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 24.dp, vertical = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         OpticalCore(
                             coreTheme = safeEnum(loadedProfile.coreTheme, CoreTheme.ORIGINAL),
                             state = if (transient.forceDeepMode) OpticalCoreState.DEEP_REASONING else OpticalCoreState.IDLE,
-                            size = 86.dp,
+                            size = 110.dp,
                             reducedMotion = loadedProfile.reducedMotion,
                         )
-                        Text("Compact Ambient Panel", style = MaterialTheme.typography.titleMedium)
-                        Text(vm.buildDailyGreeting(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = "Optional draggable floating bubble overlay can be enabled under Control Center → Guardian after explicit consent. The Quick Settings tile also gives instant one-tap access anywhere.",
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(12.dp),
-                            )
+                        Text("IRA Holographic Overlay", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = if (permissions.overlayGranted) {
+                                "Floating mini Oculus Eye + chamfered HUD strip + optional non-touchable full-screen visor rim."
+                            } else {
+                                "Allow 'Display over other apps' to float IRA's holographic eye and ambient visor rim over other apps."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (permissions.overlayGranted) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Button(
+                                    onClick = {
+                                        if (bubbleRunning) FloatingBubbleService.stop(context)
+                                        else FloatingBubbleService.start(context)
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("overlay_sheet_toggle_eye_button"),
+                                ) {
+                                    Text(if (bubbleRunning) "Hide Eye" else "Launch Eye")
+                                }
+                                Button(
+                                    onClick = { FloatingBubbleService.toggleVisor(context) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("overlay_sheet_toggle_rim_button"),
+                                ) {
+                                    Text(if (visorOn) "Hide Rim" else "Show Rim")
+                                }
+                            }
+                        } else {
+                            Button(
+                                onClick = {
+                                    val intent = Intent(
+                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                        Uri.parse("package:${context.packageName}"),
+                                    )
+                                    overlaySettingsLauncher.launch(intent)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("overlay_sheet_grant_permission_button"),
+                            ) {
+                                Text("Grant Overlay Permission")
+                            }
                         }
                         TextButton(onClick = { vm.setOverlaySheetOpen(false) }) {
                             Text(stringResource(R.string.action_close))
