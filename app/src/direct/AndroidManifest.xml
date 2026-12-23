@@ -14,6 +14,16 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/itachi_accessibility_service" />
         </service>
+
+        <service
+            android:name=".phonecontrol.IraNotificationListenerService"
+            android:exported="false"
+            android:label="@string/direct_notification_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>

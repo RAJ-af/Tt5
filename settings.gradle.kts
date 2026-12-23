@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Itachi"
+rootProject.name = "Ira"
 
 include(":app")

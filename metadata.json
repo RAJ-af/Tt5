@@ -1,6 +1,6 @@
 {
-  "name": "Itachi",
-  "description": "Personal intelligence system for technology creators with Gemini reasoning, voice briefings, sponsor and video pipeline tracking, focus discipline, and durable cloud memory.",
+  "name": "Ira",
+  "description": "Personal intelligence assistant with Gemini function calling, Hinglish support, real device tools, web lookups, voice briefings, creator pipeline tracking, and durable cloud memory.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

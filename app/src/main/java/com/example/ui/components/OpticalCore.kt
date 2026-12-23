@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,14 +42,17 @@ import com.example.core.CoreTheme
 import com.example.core.OpticalCoreState
 import com.example.ui.theme.ItachiTokens
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Procedural vector Optical Core.
- * - ORIGINAL: Public-safe precision cyan-graphite aperture with 3 balanced iris blades.
- * - THEMED_SHARINGAN: Accurate 3-tomoe Sharingan for standard routing, smoothly
- *   morphing into a 3-bladed Mangekyo pattern when advanced reasoning is genuinely active.
+ * Procedural theme-aware Optical Core with unmistakable motion states:
+ * - LISTENING: concentric acoustic ripple rings + responsive glow.
+ * - FAST_THINKING / DEEP_REASONING / EXECUTING: calibrated spinning orbital arc sweep.
+ * - SPEAKING: smooth radial harmonic voice bars animating around the aperture.
+ * - INTERRUPTED / WARNING: calm amber double-ring pulse.
+ * - VERIFIED: emerald confirmation halo.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -65,14 +69,18 @@ fun OpticalCore(
     val semantic = ItachiTokens.colors
     val primaryColor = MaterialTheme.colorScheme.primary
     val surfaceColor = MaterialTheme.colorScheme.surface
+    val isDark = semantic.isDark
     val cdText = stringResource(R.string.cd_optical_core)
 
     val isAdvanced = state == OpticalCoreState.DEEP_REASONING || state == OpticalCoreState.EXECUTING
+    val isThinking = state == OpticalCoreState.FAST_THINKING || isAdvanced
+    val isListening = state == OpticalCoreState.LISTENING
+    val isSpeaking = state == OpticalCoreState.SPEAKING
+    val isAlert = state == OpticalCoreState.INTERRUPTED || state == OpticalCoreState.WARNING
     val isActive = state != OpticalCoreState.DORMANT && state != OpticalCoreState.IDLE
 
-    val morphTarget = if (isAdvanced) 1f else 0f
     val morph by animateFloatAsState(
-        targetValue = morphTarget,
+        targetValue = if (isAdvanced) 1f else 0f,
         animationSpec = if (reducedMotion) tween(120) else spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessLow,
@@ -82,26 +90,27 @@ fun OpticalCore(
 
     val pulseScale by animateFloatAsState(
         targetValue = when (state) {
-            OpticalCoreState.LISTENING -> 1.06f
+            OpticalCoreState.LISTENING -> 1.05f
             OpticalCoreState.DEEP_REASONING, OpticalCoreState.EXECUTING -> 1.04f
-            OpticalCoreState.SPEAKING -> 1.03f
-            OpticalCoreState.VERIFIED -> 1.05f
+            OpticalCoreState.SPEAKING -> 1.04f
+            OpticalCoreState.VERIFIED -> 1.03f
+            OpticalCoreState.INTERRUPTED -> 0.97f
             else -> 1.0f
         },
         animationSpec = if (reducedMotion) tween(80) else spring(stiffness = Spring.StiffnessMediumLow),
         label = "core_scale",
     )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "core_spin")
+    val infiniteTransition = rememberInfiniteTransition(label = "core_motion")
     val spinDuration = when (state) {
-        OpticalCoreState.DEEP_REASONING, OpticalCoreState.EXECUTING -> 3200
-        OpticalCoreState.FAST_THINKING -> 4200
-        OpticalCoreState.LISTENING -> 6400
-        OpticalCoreState.SPEAKING -> 7600
-        else -> 22000
+        OpticalCoreState.DEEP_REASONING, OpticalCoreState.EXECUTING -> 2400
+        OpticalCoreState.FAST_THINKING -> 3000
+        OpticalCoreState.LISTENING -> 5600
+        OpticalCoreState.SPEAKING -> 6200
+        else -> 24000
     }
-    val rotation by if (reducedMotion || (!isActive && state == OpticalCoreState.DORMANT)) {
-        remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val rotation by if (reducedMotion || state == OpticalCoreState.DORMANT) {
+        remember { mutableFloatStateOf(0f) }
     } else {
         infiniteTransition.animateFloat(
             initialValue = 0f,
@@ -115,16 +124,38 @@ fun OpticalCore(
     }
 
     val breathe by if (reducedMotion || !isActive) {
-        remember { androidx.compose.runtime.mutableFloatStateOf(0.5f) }
+        remember { mutableFloatStateOf(0.45f) }
     } else {
         infiniteTransition.animateFloat(
-            initialValue = 0.25f,
+            initialValue = 0.2f,
             targetValue = 1.0f,
             animationSpec = infiniteRepeatable(
-                animation = tween(1400, easing = FastOutSlowInEasing),
+                animation = tween(
+                    durationMillis = when {
+                        isSpeaking -> 580
+                        isListening -> 980
+                        isAlert -> 700
+                        else -> 1250
+                    },
+                    easing = FastOutSlowInEasing,
+                ),
                 repeatMode = RepeatMode.Reverse,
             ),
             label = "core_breathe",
+        )
+    }
+
+    val waveProgress by if (reducedMotion || (!isListening && !isSpeaking)) {
+        remember { mutableFloatStateOf(0f) }
+    } else {
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = if (isSpeaking) 1100 else 1700, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "core_wave",
         )
     }
 
@@ -139,7 +170,7 @@ fun OpticalCore(
 
     val stateAccent = when (state) {
         OpticalCoreState.VERIFIED -> semantic.verified
-        OpticalCoreState.WARNING -> semantic.warning
+        OpticalCoreState.WARNING, OpticalCoreState.INTERRUPTED -> semantic.warning
         OpticalCoreState.DEEP_REASONING, OpticalCoreState.EXECUTING ->
             if (coreTheme == CoreTheme.THEMED_SHARINGAN) semantic.opticalCrimson else primaryColor
         else ->
@@ -157,54 +188,134 @@ fun OpticalCore(
             val r = ((this.size.minDimension / 2f) * pulseScale * assemblyProgress.coerceIn(0.25f, 1f)).coerceAtLeast(1f)
             val center = Offset(this.size.width / 2f, this.size.height / 2f)
 
-            // Subtle ambient outer halo (restrained, never heavy neon)
+            // Ambient outer aura
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        stateAccent.copy(alpha = if (isActive) 0.20f + 0.12f * breathe else 0.08f),
+                        stateAccent.copy(alpha = if (isActive) (0.20f + 0.14f * breathe) else 0.08f),
                         Color.Transparent,
                     ),
                     center = center,
-                    radius = r * 1.15f,
+                    radius = r * 1.12f,
                 ),
-                radius = r * 1.15f,
+                radius = r * 1.12f,
                 center = center,
             )
 
-            // Calibrated outer telemetry ticks
-            val tickRadiusOuter = r * 0.96f
-            val tickRadiusInner = r * 0.90f
-            for (i in 0 until 24) {
-                val angleDeg = i * 15f - rotation * 0.18f
-                val rad = angleDeg * (PI / 180.0)
-                val p1 = Offset(
-                    center.x + (tickRadiusInner * cos(rad)).toFloat(),
-                    center.y + (tickRadiusInner * sin(rad)).toFloat(),
-                )
-                val p2 = Offset(
-                    center.x + (tickRadiusOuter * cos(rad)).toFloat(),
-                    center.y + (tickRadiusOuter * sin(rad)).toFloat(),
-                )
-                drawLine(
-                    color = stateAccent.copy(alpha = if (i % 3 == 0) 0.55f else 0.18f),
-                    start = p1,
-                    end = p2,
-                    strokeWidth = if (i % 3 == 0) 2.2f else 1.2f,
-                    cap = StrokeCap.Round,
+            // LISTENING: Expanding acoustic ripple rings
+            if (isListening && !reducedMotion) {
+                for (i in 0..1) {
+                    val phase = (waveProgress + i * 0.5f) % 1f
+                    val ringRadius = r * (0.76f + phase * 0.30f)
+                    val alpha = (1f - phase) * 0.55f
+                    drawCircle(
+                        color = stateAccent.copy(alpha = alpha),
+                        radius = ringRadius,
+                        center = center,
+                        style = Stroke(width = 2.6f),
+                    )
+                }
+            }
+
+            // SPEAKING: Smooth animated radial voice equalizer bars
+            if (isSpeaking) {
+                val barCount = 24
+                val innerBarR = r * 0.84f
+                for (i in 0 until barCount) {
+                    val angleDeg = i * (360f / barCount) + rotation * 0.2f
+                    val rad = angleDeg * (PI / 180.0)
+                    val harmonic = abs(sin((waveProgress * 2.0 * PI) + i * 0.72)).toFloat()
+                    val len = r * (0.045f + 0.125f * harmonic)
+                    val p1 = Offset(
+                        center.x + (innerBarR * cos(rad)).toFloat(),
+                        center.y + (innerBarR * sin(rad)).toFloat(),
+                    )
+                    val p2 = Offset(
+                        center.x + ((innerBarR + len) * cos(rad)).toFloat(),
+                        center.y + ((innerBarR + len) * sin(rad)).toFloat(),
+                    )
+                    drawLine(
+                        color = stateAccent.copy(alpha = 0.48f + 0.46f * harmonic),
+                        start = p1,
+                        end = p2,
+                        strokeWidth = (r * 0.032f).coerceIn(2.2f, 5.2f),
+                        cap = StrokeCap.Round,
+                    )
+                }
+            } else {
+                // THINKING: sweeping orbital progress arcs
+                if (isThinking) {
+                    val orbitR = r * 0.94f
+                    val topLeft = Offset(center.x - orbitR, center.y - orbitR)
+                    val arcSize = Size(orbitR * 2f, orbitR * 2f)
+                    rotate(degrees = rotation * 1.35f, pivot = center) {
+                        drawArc(
+                            color = stateAccent.copy(alpha = 0.9f),
+                            startAngle = 0f,
+                            sweepAngle = 78f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = (r * 0.042f).coerceAtLeast(3f), cap = StrokeCap.Round),
+                        )
+                        drawArc(
+                            color = stateAccent.copy(alpha = 0.45f),
+                            startAngle = 180f,
+                            sweepAngle = 52f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = (r * 0.03f).coerceAtLeast(2f), cap = StrokeCap.Round),
+                        )
+                    }
+                }
+
+                // Calibrated telemetry ticks
+                val tickRadiusOuter = r * 0.92f
+                val tickRadiusInner = r * 0.86f
+                for (i in 0 until 24) {
+                    val angleDeg = i * 15f - rotation * 0.14f
+                    val rad = angleDeg * (PI / 180.0)
+                    val p1 = Offset(
+                        center.x + (tickRadiusInner * cos(rad)).toFloat(),
+                        center.y + (tickRadiusInner * sin(rad)).toFloat(),
+                    )
+                    val p2 = Offset(
+                        center.x + (tickRadiusOuter * cos(rad)).toFloat(),
+                        center.y + (tickRadiusOuter * sin(rad)).toFloat(),
+                    )
+                    drawLine(
+                        color = stateAccent.copy(alpha = if (i % 3 == 0) 0.50f else 0.16f),
+                        start = p1,
+                        end = p2,
+                        strokeWidth = if (i % 3 == 0) 2.2f else 1.2f,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+
+            // INTERRUPTED / WARNING double pulse halo
+            if (isAlert) {
+                drawCircle(
+                    color = stateAccent.copy(alpha = 0.35f + 0.35f * breathe),
+                    radius = r * 0.98f,
+                    center = center,
+                    style = Stroke(width = 2.4f),
                 )
             }
 
             if (coreTheme == CoreTheme.THEMED_SHARINGAN) {
-                drawThemedOpticalCore(center, r * 0.80f, rotation, morph, breathe, isActive)
+                drawThemedOpticalCore(center, r * 0.76f, rotation, morph, breathe, isActive)
             } else {
                 drawOriginalApertureCore(
                     center = center,
-                    radius = r * 0.80f,
+                    radius = r * 0.76f,
                     rotation = rotation,
                     morph = morph,
                     breathe = breathe,
                     accent = stateAccent,
                     surface = surfaceColor,
+                    isDark = isDark,
                     isActive = isActive,
                 )
             }
@@ -220,39 +331,48 @@ private fun DrawScope.drawOriginalApertureCore(
     breathe: Float,
     accent: Color,
     surface: Color,
+    isDark: Boolean,
     isActive: Boolean,
 ) {
-    // Deep graphite base disc
+    // Theme-aware base disc (deep obsidian in dark mode, frosted pearl-slate in light mode)
+    val baseColors = if (isDark) {
+        listOf(Color(0xFF172131), Color(0xFF0A0F18))
+    } else {
+        listOf(Color(0xFFFFFFFF), Color(0xFFE2ECF5))
+    }
     drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(Color(0xFF141B27), Color(0xFF0A0E15)),
-            center = center,
-            radius = radius,
-        ),
+        brush = Brush.radialGradient(colors = baseColors, center = center, radius = radius),
         radius = radius,
         center = center,
+    )
+    drawCircle(
+        color = accent.copy(alpha = if (isDark) 0.28f else 0.36f),
+        radius = radius,
+        center = center,
+        style = Stroke(width = radius * 0.032f),
     )
 
     // Outer segmented precision arc ring
     rotate(degrees = -rotation * 0.45f, pivot = center) {
-        val ringR = radius * 0.90f
+        val ringR = radius * 0.88f
         val topLeft = Offset(center.x - ringR, center.y - ringR)
         val arcSize = Size(ringR * 2f, ringR * 2f)
         for (i in 0 until 3) {
             drawArc(
-                color = accent.copy(alpha = 0.72f),
+                color = accent.copy(alpha = 0.78f),
                 startAngle = i * 120f + 12f,
-                sweepAngle = 72f + morph * 18f,
+                sweepAngle = 70f + morph * 20f,
                 useCenter = false,
                 topLeft = topLeft,
                 size = arcSize,
-                style = Stroke(width = radius * 0.048f, cap = StrokeCap.Round),
+                style = Stroke(width = radius * 0.05f, cap = StrokeCap.Round),
             )
         }
     }
 
-    // 3 balanced curved orbital aperture blades (tighten inward in Advanced/Deep mode)
-    rotate(degrees = rotation * (0.55f + morph * 0.9f), pivot = center) {
+    // 3 curved balanced iris blades
+    val bladeColor = if (isDark) Color(0xFFE2E8F0) else Color(0xFF1E293B)
+    rotate(degrees = rotation * (0.52f + morph * 0.85f), pivot = center) {
         for (i in 0 until 3) {
             rotate(degrees = i * 120f, pivot = center) {
                 val innerR = radius * (0.44f - morph * 0.12f)
@@ -278,7 +398,7 @@ private fun DrawScope.drawOriginalApertureCore(
                 }
                 drawPath(
                     path = blade,
-                    color = Color(0xFFE2E8F0).copy(alpha = 0.88f - morph * 0.12f),
+                    color = bladeColor.copy(alpha = (if (isDark) 0.86f else 0.78f) - morph * 0.10f),
                 )
             }
         }
@@ -289,13 +409,13 @@ private fun DrawScope.drawOriginalApertureCore(
         color = accent,
         radius = radius * (0.37f - morph * 0.05f),
         center = center,
-        style = Stroke(width = radius * 0.045f),
+        style = Stroke(width = radius * 0.048f),
     )
 
-    // Central crystalline pupil
-    val pupilR = radius * (0.20f + if (isActive) 0.05f * breathe else 0f)
+    // Crystalline core pupil
+    val pupilR = radius * (0.20f + if (isActive) 0.055f * breathe else 0f)
     drawCircle(
-        color = surface.copy(alpha = 0.95f),
+        color = surface.copy(alpha = 0.96f),
         radius = pupilR * 1.15f,
         center = center,
     )
@@ -305,7 +425,7 @@ private fun DrawScope.drawOriginalApertureCore(
             center = Offset(center.x - pupilR * 0.22f, center.y - pupilR * 0.22f),
             radius = pupilR * 1.35f,
         ),
-        radius = pupilR * (0.68f + morph * 0.18f),
+        radius = pupilR * (0.70f + morph * 0.18f),
         center = center,
     )
 }
@@ -322,7 +442,6 @@ private fun DrawScope.drawThemedOpticalCore(
     val crimsonDeep = Color(0xFF7A0710)
     val ink = Color(0xFF090A0D)
 
-    // Crimson iris base
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(crimsonBright, Color(0xFFB91C1C), crimsonDeep),
@@ -332,8 +451,6 @@ private fun DrawScope.drawThemedOpticalCore(
         radius = radius,
         center = center,
     )
-
-    // Outer limbal ring
     drawCircle(
         color = ink,
         radius = radius,
@@ -341,7 +458,6 @@ private fun DrawScope.drawThemedOpticalCore(
         style = Stroke(width = radius * 0.085f),
     )
 
-    // Standard 3-tomoe Sharingan layer (fades/rotates inward during morph into Mangekyo)
     val tomoeAlpha = (1f - morph * 1.15f).coerceIn(0f, 1f)
     if (tomoeAlpha > 0.01f) {
         val innerRingR = radius * (0.56f - morph * 0.14f)
@@ -357,13 +473,11 @@ private fun DrawScope.drawThemedOpticalCore(
                     val tx = center.x
                     val ty = center.y - innerRingR
                     val headR = radius * 0.105f * (1f - morph * 0.35f)
-                    // Tomoe head
                     drawCircle(
                         color = ink.copy(alpha = tomoeAlpha),
                         radius = headR,
                         center = Offset(tx, ty),
                     )
-                    // Curved comma tail hugging the inner ring
                     val tail = Path().apply {
                         moveTo(tx, ty - headR * 0.92f)
                         quadraticTo(
@@ -384,7 +498,6 @@ private fun DrawScope.drawThemedOpticalCore(
                 }
             }
         }
-        // Standard central pupil
         drawCircle(
             color = ink.copy(alpha = tomoeAlpha),
             radius = radius * (0.18f + if (isActive) 0.02f * breathe else 0f),
@@ -392,7 +505,6 @@ private fun DrawScope.drawThemedOpticalCore(
         )
     }
 
-    // Advanced Itachi Mangekyo 3-bladed shuriken layer (expands & locks in as morph -> 1f)
     if (morph > 0.02f) {
         val bladeScale = 0.55f + 0.45f * morph
         rotate(degrees = rotation * 1.45f - (1f - morph) * 80f, pivot = center) {
@@ -416,14 +528,11 @@ private fun DrawScope.drawThemedOpticalCore(
                 close()
             }
             drawPath(mangekyoPath, color = ink.copy(alpha = morph))
-
-            // Central crimson core opening inside the 3-bladed Mangekyo pattern
             drawCircle(
                 color = crimsonBright.copy(alpha = morph),
                 radius = radius * 0.145f * bladeScale,
                 center = center,
             )
-            // Subtle inner dark ring
             drawCircle(
                 color = ink.copy(alpha = morph * 0.85f),
                 radius = radius * 0.055f * bladeScale,

@@ -68,7 +68,7 @@ object ControlActionEngine {
             ControlActionId.SHARE_TO_EDITOR -> {
                 val send = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, payload.ifBlank { "Itachi Creator Project Brief" })
+                    putExtra(Intent.EXTRA_TEXT, payload.ifBlank { "Ira Creator Project Brief" })
                 }
                 Intent.createChooser(send, "Share to editing / notes app")
             }

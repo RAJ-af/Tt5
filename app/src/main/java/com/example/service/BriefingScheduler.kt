@@ -56,7 +56,7 @@ object BriefingScheduler {
         val start = prefs.getString("workStart", "15:00") ?: "15:00"
         val review = prefs.getString("focusReview", "15:10") ?: "15:10"
         scheduleSlot(context, "prep", prep, "Work Prep ($prep)", "Review open tasks, sponsor drafts, and free storage before work starts.")
-        scheduleSlot(context, "brief", start, "Daily Mission Brief ($start)", "Tap to open Itachi for your prioritized plan and Risk Radar.")
+        scheduleSlot(context, "brief", start, "Daily Mission Brief ($start)", "Tap to open Ira for your prioritized plan and Risk Radar.")
         scheduleSlot(context, "focus", review, "Focus Check ($review)", "If urgent work remains, return to Studio or adjust your plan.")
     }
 
@@ -65,7 +65,7 @@ object BriefingScheduler {
             .setInputData(
                 workDataOf(
                     KEY_BRIEFING_KIND to "test",
-                    "title" to "Itachi Briefing Check",
+                    "title" to "Ira Briefing Check",
                     "body" to "WorkManager routine alerts are active. Storage & Risk Radar remain synced inside Mission Home.",
                 )
             )
@@ -138,7 +138,7 @@ class RoutineBriefingWorker(
     override suspend fun doWork(): Result {
         if (GuardianBus.emergencyHalted.value) return Result.success()
         val kind = inputData.getString(KEY_BRIEFING_KIND) ?: "brief"
-        val title = inputData.getString("title") ?: "Itachi Briefing"
+        val title = inputData.getString("title") ?: "Ira Briefing"
         val storageNote = PredictEngine.readDeviceStorage()?.let {
             if (it.freeGb < 8.0) " Alert: ${String.format("%.1f", it.freeGb)} GB storage free." else ""
         }.orEmpty()
@@ -161,7 +161,7 @@ class OfflineQueueSyncWorker(
         if (GuardianBus.emergencyHalted.value) return Result.success()
         NotificationHelper.postBriefingNotification(
             context = applicationContext,
-            title = "Itachi Connection Restored",
+            title = "Ira Connection Restored",
             body = "Open Memory → Queue to review or replay any queued offline actions safely.",
             notificationId = NotificationHelper.NOTIF_ID_BRIEFING + 91,
         )

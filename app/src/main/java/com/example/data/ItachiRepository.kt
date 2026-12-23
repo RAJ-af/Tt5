@@ -611,7 +611,7 @@ class ItachiRepository(
     ): String {
         val root = JSONObject()
         root.put("exportedAtMs", System.currentTimeMillis())
-        root.put("system", "Project Itachi Android")
+        root.put("system", "Ira Android")
         if (profile != null) {
             root.put(
                 "profile",

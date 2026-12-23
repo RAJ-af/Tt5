@@ -1,4 +1,5 @@
 <resources>
-    <string name="direct_accessibility_service_label">Itachi Direct Phone Control</string>
-    <string name="direct_accessibility_service_description">Personal sideloaded build only. When you explicitly consent and start a task, Itachi reads the active screen as untrusted data and performs one approved action at a time (tap, type, scroll, back, or open app) with a floating Stop button, touch-to-stop, banking/UPI/password/OTP blocking, and confirmation before sending, deleting, or buying.</string>
+    <string name="direct_accessibility_service_label">Ira Direct Phone Control</string>
+    <string name="direct_accessibility_service_description">Personal sideloaded build only. When you explicitly consent and start a task, Ira reads the active screen as untrusted data and performs one approved action at a time (tap, type, scroll, back, or open app) with a floating Stop button, touch-to-stop, banking/UPI/password/OTP blocking, and confirmation before sending, deleting, or buying.</string>
+    <string name="direct_notification_listener_label">Ira Notification Reader</string>
 </resources>

@@ -1,5 +1,6 @@
 package com.example.phonecontrol
 
+import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
@@ -60,7 +61,80 @@ import com.example.ui.theme.ItachiTokens
 object PhoneControlFeature : PhoneControlUiBridge {
     override val isSupported: Boolean = true
     override val buildPostureSummary: String =
-        "Build posture: Direct personal sideload build (AccessibilityService phone control enabled ONLY in this flavor, excluded from Play). External OAuth connectors show exact honest status."
+        "Build posture: Direct personal sideload build (AccessibilityService phone control and filtered NotificationListenerService enabled ONLY in this flavor, excluded from Play). External OAuth connectors show exact honest status."
+
+    override fun startPhoneControl(context: Context, goal: String): BridgeActionResult {
+        val cleanGoal = goal.trim()
+        if (cleanGoal.isBlank()) {
+            return BridgeActionResult("error", false, "Screen control goal is empty.")
+        }
+        if (!PhoneControlConsentPrefs.isConsentAccepted(context)) {
+            return BridgeActionResult(
+                status = "needs_permission",
+                verified = false,
+                message = "Review and accept Phone Control consent in Control Center first.",
+            )
+        }
+        if (ItachiAccessibilityService.instance == null) {
+            return BridgeActionResult(
+                status = "needs_permission",
+                verified = false,
+                message = "Enable \"Ira Direct Phone Control\" in Android Accessibility Settings first.",
+            )
+        }
+        PhoneControlCoordinator.start(context, cleanGoal)
+        return BridgeActionResult(
+            status = "dispatched_unverified",
+            verified = false,
+            message = "Started phone control loop (max ${PhoneControlSafety.MAX_STEPS} steps) for: \"$cleanGoal\". Watch the floating Stop button or touch the screen to stop.",
+        )
+    }
+
+    override fun isNotificationListenerEnabled(context: Context): Boolean =
+        IraNotificationListenerService.isEnabledInSettings(context)
+
+    override fun readNotifications(context: Context, limit: Int, appFilter: String): BridgeNotificationsResult {
+        if (!IraNotificationListenerService.isEnabledInSettings(context)) {
+            return BridgeNotificationsResult(
+                status = "needs_permission",
+                verified = false,
+                message = "Notification access is off. Enable \"Ira Notification Reader\" in Notification Access Settings (Control Center).",
+            )
+        }
+        val items = IraNotificationListenerService.readRecent(limit, appFilter).map {
+            BridgeNotificationItem(
+                appLabel = it.appLabel,
+                title = it.title,
+                text = it.text,
+                postedAtMs = it.postedAtMs,
+            )
+        }
+        val msg = if (items.isEmpty()) {
+            if (IraNotificationListenerService.isConnected.value) {
+                "No readable non-sensitive notifications are currently active."
+            } else {
+                "Notification access is enabled, waiting for Android to reconnect the listener."
+            }
+        } else {
+            "Read ${items.size} recent non-sensitive notification(s). Banking, UPI, payment, password, and OTP notifications are filtered out."
+        }
+        return BridgeNotificationsResult(
+            status = "verified",
+            verified = true,
+            message = msg,
+            items = items,
+        )
+    }
+
+    override fun openNotificationListenerSettings(context: Context): Boolean = try {
+        val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        true
+    } catch (_: Exception) {
+        false
+    }
 
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
@@ -176,6 +250,15 @@ object PhoneControlFeature : PhoneControlUiBridge {
                         Icon(Icons.Outlined.Settings, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Accessibility Settings")
+                    }
+
+                    OutlinedButton(
+                        onClick = { openNotificationListenerSettings(context) },
+                        modifier = Modifier.testTag("phone_control_notification_settings_button"),
+                    ) {
+                        Icon(Icons.Outlined.Settings, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Notification Access")
                     }
                 }
 
@@ -427,7 +510,7 @@ internal fun PhoneControlConsentDialog(
 
                 ConsentSection(
                     title = "What AccessibilityService does",
-                    body = "When you start a task, Itachi reads visible screen elements (text, labels, view IDs, bounds) and performs only one action per step from a fixed list: read screen, tap, type, scroll, go back, or open an app. Maximum ${PhoneControlSafety.MAX_STEPS} steps per run.",
+                    body = "When you start a task, Ira reads visible screen elements (text, labels, view IDs, bounds) and performs only one action per step from a fixed list: read screen, tap, type, scroll, go back, or open an app. Maximum ${PhoneControlSafety.MAX_STEPS} steps per run.",
                 )
                 ConsentSection(
                     title = "Data sent to Gemini",
@@ -439,7 +522,7 @@ internal fun PhoneControlConsentDialog(
                 )
                 ConsentSection(
                     title = "Your control",
-                    body = "You can revoke this consent anytime in Control Center or disable \"Itachi Direct Phone Control\" in Android Accessibility Settings. Leaving this screen declines without enabling automation.",
+                    body = "You can revoke this consent anytime in Control Center or disable \"Ira Direct Phone Control\" in Android Accessibility Settings. Leaving this screen declines without enabling automation.",
                 )
 
                 Surface(

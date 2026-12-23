@@ -67,14 +67,18 @@ import com.example.core.safeEnum
 import com.example.data.ConnectorState
 import com.example.data.OwnerProfile
 import com.example.data.PronunciationEntry
+import com.example.mcp.McpServerState
 import com.example.ui.TransientUiState
+import com.example.ui.components.GeminiLiveVoiceCard
 import com.example.ui.components.GuardianSafetyCard
 import com.example.ui.components.LatencyTelemetryCard
+import com.example.ui.components.McpServersCard
 import com.example.ui.components.NexusWorkspaceSyncCard
 import com.example.ui.components.OpticalCore
 import com.example.ui.components.StatusPill
 import com.example.phonecontrol.PhoneControlFeature
 import com.example.ui.theme.ItachiTokens
+import com.example.voice.LiveVoiceStatus
 import com.example.voice.VoiceStatus
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -108,6 +112,16 @@ fun ControlCenterScreen(
     onScheduleBriefings: () -> Unit,
     onTestBriefingNow: () -> Unit,
     onAuthorizeAndSyncWorkspace: () -> Unit,
+    liveVoiceStatus: LiveVoiceStatus = LiveVoiceStatus(),
+    onToggleLiveVoice: (Boolean) -> Unit = {},
+    onSelectLiveVoice: (String) -> Unit = {},
+    onPreviewLiveVoice: (String) -> Unit = {},
+    mcpServers: List<McpServerState> = emptyList(),
+    onAddMcpServer: (String, String) -> Unit = { _, _ -> },
+    onRefreshMcpServer: (String) -> Unit = {},
+    onToggleMcpServer: (String, Boolean) -> Unit = { _, _ -> },
+    onRemoveMcpServer: (String) -> Unit = {},
+    onOpenPermissions: () -> Unit = {},
 ) {
     val semantic = ItachiTokens.colors
     val coreTheme = safeEnum(profile.coreTheme, CoreTheme.ORIGINAL)
@@ -137,6 +151,41 @@ fun ControlCenterScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+
+        item {
+            OutlinedButton(
+                onClick = onOpenPermissions,
+                modifier = Modifier
+                    .widthIn(max = 720.dp)
+                    .fillMaxWidth()
+                    .testTag("control_open_permissions_button"),
+            ) {
+                Icon(Icons.Outlined.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Open Permissions & Access Status")
+            }
+        }
+
+        item {
+            GeminiLiveVoiceCard(
+                liveStatus = liveVoiceStatus,
+                onToggleLiveEnabled = onToggleLiveVoice,
+                onSelectVoice = onSelectLiveVoice,
+                onPreviewVoice = onPreviewLiveVoice,
+                modifier = Modifier.widthIn(max = 720.dp),
+            )
+        }
+
+        item {
+            McpServersCard(
+                servers = mcpServers,
+                onAddServer = onAddMcpServer,
+                onRefreshServer = onRefreshMcpServer,
+                onToggleServer = onToggleMcpServer,
+                onRemoveServer = onRemoveMcpServer,
+                modifier = Modifier.widthIn(max = 720.dp),
+            )
         }
 
         item {
@@ -272,9 +321,9 @@ fun ControlCenterScreen(
 
         // Voice & Pronunciation Dictionary
         item {
-            ControlCard("Voice & Pronunciation Dictionary", modifier = Modifier.widthIn(max = 720.dp)) {
+            ControlCard("Voice Language & Pronunciation Dictionary", modifier = Modifier.widthIn(max = 720.dp)) {
                 Text(
-                    "Active layer: ${voiceStatus.providerLabel}. Gemini Live native-audio bidirectional streaming requires separate real-time session setup.",
+                    "Fallback layer: ${voiceStatus.providerLabel}. Used automatically whenever Gemini Live is off or unavailable.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -295,7 +344,7 @@ fun ControlCenterScreen(
                         onClick = {
                             onAuditionVoice(
                                 VoiceLanguage.ENGLISH,
-                                "Itachi ready. vidIQ checks and sponsor drafts are awaiting your review.",
+                                "Ira ready. vidIQ checks and sponsor drafts are awaiting your review.",
                             )
                         },
                         modifier = Modifier.testTag("audition_en_button"),
@@ -308,7 +357,7 @@ fun ControlCenterScreen(
                         onClick = {
                             onAuditionVoice(
                                 VoiceLanguage.HINDI,
-                                "Itachi taiyaar hai. vidIQ audit aur agle video ki timeline ready hai.",
+                                "Ira taiyaar hai. vidIQ audit aur agle video ki timeline ready hai.",
                             )
                         },
                         modifier = Modifier.testTag("audition_hi_button"),
@@ -321,7 +370,7 @@ fun ControlCenterScreen(
                         onClick = {
                             onAuditionVoice(
                                 VoiceLanguage.HINGLISH,
-                                "Itachi online. Aaj vidIQ SEO review aur sponsor draft verify karna hai.",
+                                "Ira online. Aaj vidIQ SEO review aur sponsor draft verify karna hai.",
                             )
                         },
                         modifier = Modifier.testTag("audition_hinglish_button"),
@@ -507,7 +556,7 @@ fun ControlCenterScreen(
             title = { Text("Add Pronunciation Rule") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(term, { term = it }, label = { Text("Written term (e.g., Itachi, vidIQ)") }, singleLine = true)
+                    OutlinedTextField(term, { term = it }, label = { Text("Written term (e.g., Ira, vidIQ)") }, singleLine = true)
                     OutlinedTextField(spoken, { spoken = it }, label = { Text("Spoken form (e.g., Ee-tah-chee)") }, singleLine = true)
                 }
             },

@@ -173,6 +173,20 @@ object PhoneControlSafety {
             blockedPackageKeywords.any { lower == it }
     }
 
+    fun isBlockedNotificationPackage(packageName: String): Boolean {
+        val pkgLower = packageName.trim().lowercase(Locale.ROOT)
+        if (pkgLower.isBlank()) return true
+        return pkgLower in blockedPackageExact || blockedPackageKeywords.any { pkgLower.contains(it) }
+    }
+
+    fun isSensitiveNotificationText(rawText: String): Boolean {
+        if (rawText.isBlank()) return false
+        val lower = rawText.lowercase(Locale.ROOT)
+        if (otpAndPasswordScreenPhrases.any { lower.contains(it) }) return true
+        if (paymentScreenPhrases.any { lower.contains(it) }) return true
+        return Regex("\\b(otp|2fa|cvv|mpin|upi\\s*pin|passcode)\\b", RegexOption.IGNORE_CASE).containsMatchIn(lower)
+    }
+
     fun evaluateConfirmationRequirement(
         decision: PhoneActionDecision,
         snapshot: ScreenSnapshot,

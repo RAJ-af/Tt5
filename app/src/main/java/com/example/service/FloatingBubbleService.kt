@@ -89,7 +89,7 @@ class FloatingBubbleService : Service() {
             textSize = 18f
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#22D3EE"))
-            contentDescription = "Itachi floating core bubble. Drag to move or tap for quick actions."
+            contentDescription = "Ira floating core bubble. Drag to move or tap for quick actions."
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor("#E60A0D12"))

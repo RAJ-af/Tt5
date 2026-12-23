@@ -14,6 +14,8 @@ data class PermissionSnapshot(
     val micGranted: Boolean = false,
     val notificationsGranted: Boolean = false,
     val overlayGranted: Boolean = false,
+    val calendarGranted: Boolean = false,
+    val notificationListenerGranted: Boolean = false,
 )
 
 /**
@@ -53,6 +55,10 @@ object GuardianBus {
             context,
             Manifest.permission.RECORD_AUDIO,
         ) == PackageManager.PERMISSION_GRANTED
+        val calendar = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CALENDAR,
+        ) == PackageManager.PERMISSION_GRANTED
         val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
                 context,
@@ -62,10 +68,15 @@ object GuardianBus {
             true
         }
         val overlay = Settings.canDrawOverlays(context)
+        val notifListener = runCatching {
+            com.example.phonecontrol.PhoneControlFeature.isNotificationListenerEnabled(context)
+        }.getOrDefault(false)
         return PermissionSnapshot(
             micGranted = mic,
             notificationsGranted = notif,
             overlayGranted = overlay,
+            calendarGranted = calendar,
+            notificationListenerGranted = notifListener,
         )
     }
 }

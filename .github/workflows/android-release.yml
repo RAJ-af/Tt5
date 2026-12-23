@@ -229,12 +229,12 @@ jobs:
             echo "::error::Could not find merged Play debug manifest to verify AccessibilityService exclusion."
             exit 1
           fi
-          if grep -qE 'ItachiAccessibilityService|BIND_ACCESSIBILITY_SERVICE' "$PLAY_MANIFEST"; then
-            echo "::error::Play flavor merged manifest unexpectedly contains AccessibilityService!"
+          if grep -qE 'ItachiAccessibilityService|BIND_ACCESSIBILITY_SERVICE|IraNotificationListenerService|BIND_NOTIFICATION_LISTENER_SERVICE' "$PLAY_MANIFEST"; then
+            echo "::error::Play flavor merged manifest unexpectedly contains AccessibilityService or NotificationListenerService!"
             exit 1
           fi
-          echo "play_isolation=Verified (no AccessibilityService in Play manifest)" >> "$GITHUB_OUTPUT"
-          echo "Verified Play flavor manifest ($PLAY_MANIFEST) contains no AccessibilityService."
+          echo "play_isolation=Verified (no AccessibilityService or NotificationListenerService in Play manifest)" >> "$GITHUB_OUTPUT"
+          echo "Verified Play flavor manifest ($PLAY_MANIFEST) contains no AccessibilityService or NotificationListenerService."
 
       - name: Build signed direct release APK
         id: build_apk
@@ -262,8 +262,8 @@ jobs:
           fi
 
           DIRECT_MANIFEST="$(find app/build/intermediates/merged_manifest/directRelease -name AndroidManifest.xml | head -n 1 || true)"
-          if [ -z "$DIRECT_MANIFEST" ] || ! grep -q 'ItachiAccessibilityService' "$DIRECT_MANIFEST"; then
-            echo "::error::Direct release manifest is missing ItachiAccessibilityService."
+          if [ -z "$DIRECT_MANIFEST" ] || ! grep -q 'ItachiAccessibilityService' "$DIRECT_MANIFEST" || ! grep -q 'IraNotificationListenerService' "$DIRECT_MANIFEST"; then
+            echo "::error::Direct release manifest is missing ItachiAccessibilityService or IraNotificationListenerService."
             exit 1
           fi
 

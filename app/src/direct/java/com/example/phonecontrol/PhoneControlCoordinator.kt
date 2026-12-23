@@ -141,7 +141,7 @@ object PhoneControlCoordinator {
             _state.update {
                 it.copy(
                     serviceConnected = false,
-                    lastError = "Enable \"Itachi Direct Phone Control\" in Android Accessibility Settings first.",
+                    lastError = "Enable \"Ira Direct Phone Control\" in Android Accessibility Settings first.",
                 )
             }
             return

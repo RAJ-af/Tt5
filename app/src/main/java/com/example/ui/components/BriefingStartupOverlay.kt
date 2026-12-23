@@ -109,7 +109,7 @@ fun BriefingStartupOverlay(
             )
             Spacer(Modifier.height(28.dp))
             Text(
-                text = "ITACHI",
+                text = "IRA",
                 style = MaterialTheme.typography.displayMedium,
                 color = MaterialTheme.colorScheme.onBackground,
             )

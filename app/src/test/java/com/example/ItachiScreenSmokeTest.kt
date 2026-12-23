@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import com.example.core.ALL_ADAPTIVE_CARD_TYPES
@@ -170,9 +171,11 @@ class ItachiScreenSmokeTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("header_emergency_stop_button").performClick()
-        composeRule.onNodeWithTag("open_overlay_panel_button").performClick()
+        composeRule.onNodeWithTag("open_overlay_panel_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("clear_chat_button").performClick()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("mode_chip_focus"))
         composeRule.onNodeWithTag("mode_chip_focus").performScrollTo().performClick()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("control_action_open_youtube_studio"))
         composeRule.onNodeWithTag("control_action_open_youtube_studio").performScrollTo().performClick()
         composeRule.onNodeWithTag("command_input").performTextInput("status")
         composeRule.onNodeWithTag("send_command_button").performClick()
@@ -325,7 +328,9 @@ class ItachiScreenSmokeTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("guardian_emergency_stop_button"))
         composeRule.onNodeWithTag("guardian_emergency_stop_button").performClick()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("floating_bubble_switch"))
         composeRule.onNodeWithTag("floating_bubble_switch").performClick()
         composeRule.onNodeWithText("Cancel").performClick()
 

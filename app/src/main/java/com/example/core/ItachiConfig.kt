@@ -51,6 +51,7 @@ enum class OpticalCoreState {
     DEEP_REASONING,
     EXECUTING,
     SPEAKING,
+    INTERRUPTED,
     VERIFIED,
     WARNING,
 }
@@ -162,11 +163,19 @@ data class ConnectorSpec(
 val HONEST_CONNECTORS = listOf(
     ConnectorSpec(
         id = "firebase_ai",
-        name = "Gemini (Firebase AI Logic)",
-        capability = "Read/Reason/JSON",
-        authState = "App Check Configured",
+        name = "Gemini & Live Voice (Firebase AI Logic)",
+        capability = "Text, Tools & Live Audio",
+        authState = "App Check Debug Provider",
         availableNow = true,
-        detail = "Primary: gemini-4-hydrogen (LOW) with automatic failover to gemini-3.5-flash-lite (MINIMAL). No API key bundled in APK.",
+        detail = "Default: gemini-3.5-flash-lite (MINIMAL). Deep mode: gemini-4-hydrogen (LOW). Real-time voice: gemini-4-live with Android TTS fallback. No API key bundled in APK.",
+    ),
+    ConnectorSpec(
+        id = "mcp",
+        name = "MCP Servers (No Login)",
+        capability = "Streamable HTTP JSON-RPC",
+        authState = "User Configured",
+        availableNow = true,
+        detail = "Add any no-login HTTPS MCP server URL above. External write actions always ask for confirmation first.",
     ),
     ConnectorSpec(
         id = "firestore",

@@ -47,8 +47,15 @@ import com.example.data.SponsorDeal
 import com.example.data.TelemetrySample
 import com.example.data.VideoConceptResult
 import com.example.data.WorkflowRecord
+import com.example.mcp.McpManager
+import com.example.mcp.McpServerState
 import com.example.service.BriefingScheduler
 import com.example.service.FloatingBubbleService
+import com.example.tools.IraToolDeclarations
+import com.example.tools.IraToolExecutor
+import com.example.tools.PendingToolConfirmation
+import com.example.voice.IraLiveVoiceEngine
+import com.example.voice.LiveVoiceStatus
 import com.example.voice.VoiceEngine
 import com.example.voice.VoiceStatus
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -104,6 +111,9 @@ data class TransientUiState(
     val aiReady: Boolean? = null,
     val aiStatusText: String = "Checking Gemini…",
     val aiError: String? = null,
+    val pendingToolConfirmation: PendingToolConfirmation? = null,
+    val requestCalendarPermission: Boolean = false,
+    val requestNotificationAccess: Boolean = false,
 )
 
 class MainViewModel(
@@ -116,8 +126,19 @@ class MainViewModel(
     private val cortex = CortexAiEngine()
     private val soundEngine = SoundEngine()
     private val voiceEngine = VoiceEngine(appCtx)
+    private val liveVoiceEngine = IraLiveVoiceEngine(appCtx)
+    private val mcpManager = McpManager(appCtx)
+    private val toolExecutor = IraToolExecutor(
+        context = appCtx,
+        repository = repository,
+        tasksProvider = ::currentTasks,
+        memoriesProvider = ::currentMemories,
+        mcpManager = mcpManager,
+    )
 
     val voiceStatus: StateFlow<VoiceStatus> = voiceEngine.status
+    val liveVoiceStatus: StateFlow<LiveVoiceStatus> = liveVoiceEngine.status
+    val mcpServers: StateFlow<List<McpServerState>> = mcpManager.servers
 
     private val _transient = MutableStateFlow(TransientUiState())
     val transient: StateFlow<TransientUiState> = _transient.asStateFlow()
@@ -125,12 +146,13 @@ class MainViewModel(
     init {
         refreshStorage()
         checkGeminiStatus()
+        viewModelScope.launch { mcpManager.refreshAll() }
     }
 
     fun checkGeminiStatus() {
         _transient.value = _transient.value.copy(
             aiReady = null,
-            aiStatusText = "Checking gemini-4-hydrogen…",
+            aiStatusText = "Checking ${CortexAiEngine.MODEL_LITE}…",
             aiError = null,
         )
         viewModelScope.launch {
@@ -145,16 +167,16 @@ class MainViewModel(
                             lastModelUsed = check.modelName,
                             lastLatencyMs = check.latencyMs,
                         )
-                        repository.recordTelemetry("DEEP", check.modelName, check.latencyMs, "OK")
+                        repository.recordTelemetry("FAST", check.modelName, check.latencyMs, "OK")
                     } else {
                         _transient.value = _transient.value.copy(
                             aiReady = true,
                             aiStatusText = "Fallback · ${check.modelName} (${check.latencyMs}ms)",
-                            aiError = "Primary gemini-4-hydrogen failed: ${check.fallbackReason ?: "unavailable"}",
+                            aiError = "Default ${CortexAiEngine.MODEL_LITE} failed: ${check.fallbackReason ?: "unavailable"}",
                             lastModelUsed = check.modelName,
                             lastLatencyMs = check.latencyMs,
                         )
-                        repository.recordTelemetry("FAST", check.modelName, check.latencyMs, "FALLBACK")
+                        repository.recordTelemetry("DEEP", check.modelName, check.latencyMs, "FALLBACK")
                     }
                 },
                 onFailure = { err ->
@@ -279,7 +301,7 @@ class MainViewModel(
         _transient.value = _transient.value.copy(
             forceDeepMode = next,
             coreState = if (next) OpticalCoreState.DEEP_REASONING else OpticalCoreState.IDLE,
-            statusBanner = if (next) "Deep reasoning route armed (gemini-4-hydrogen)" else "Adaptive routing restored",
+            statusBanner = if (next) "Deep mode enabled (${CortexAiEngine.MODEL_DEEP})" else "Default fast mode (${CortexAiEngine.MODEL_LITE})",
         )
         val p = currentProfile()
         viewModelScope.launch {
@@ -345,7 +367,7 @@ class MainViewModel(
 
         viewModelScope.launch {
             val corrId = ItachiRepository.newCorrelationId()
-            // 1. Check deterministic Fast Path first (zero LLM cost, immediate execution)
+            // 1. Handle pure local app UI/settings switches immediately (zero network cost)
             when (val fast = FastPathRouter.classify(input)) {
                 is FastCommandResult.SwitchPresence -> {
                     repository.addMessage("USER", input, "FAST")
@@ -379,34 +401,6 @@ class MainViewModel(
                     _transient.value = _transient.value.copy(statusBanner = reply)
                     return@launch
                 }
-                is FastCommandResult.QuickTask -> {
-                    repository.addMessage("USER", input, "FAST")
-                    val created = repository.addTask(
-                        title = fast.title,
-                        objective = "Added via fast-path command",
-                        priority = "MEDIUM",
-                        routingPath = "FAST",
-                        trigger = "FAST_COMMAND",
-                        correlationId = corrId,
-                    )
-                    val reply = if (created.isSuccess) "Task queued: ${fast.title}." else "Could not save task."
-                    repository.addMessage(
-                        role = "ASSISTANT",
-                        text = reply,
-                        routingPath = "FAST",
-                        modelName = "deterministic-router",
-                        latencyMs = 18L,
-                        cardType = if (created.isSuccess) "CHECKLIST" else "NONE",
-                        cardTitle = if (created.isSuccess) "Task Queued" else "",
-                        cardSubtitle = if (created.isSuccess) "Added to Tasks" else "",
-                        cardItems = if (created.isSuccess) listOf(fast.title) else emptyList(),
-                    )
-                    repository.logAudit("FAST_COMMAND", "Create task", "ALLOWED", "ADD_TASK", fast.title, if (created.isSuccess) "Verified" else "Failed", correlationId = corrId)
-                    _transient.value = _transient.value.copy(coreState = OpticalCoreState.VERIFIED)
-                    soundEngine.play(SoundCue.VERIFIED_OK, profile.soundEnabled, presence)
-                    voiceEngine.speak(reply, profile.voiceEnabled, presence, lang, currentPronunciations())
-                    return@launch
-                }
                 is FastCommandResult.ToggleTheme -> {
                     repository.addMessage("USER", input, "FAST")
                     repository.updateProfileFields(mapOf("darkTheme" to fast.dark))
@@ -418,107 +412,11 @@ class MainViewModel(
                     _transient.value = _transient.value.copy(requestedNavIndex = fast.index, statusBanner = "Opening ${fast.label}")
                     return@launch
                 }
-                is FastCommandResult.SummarizeStatus -> {
-                    repository.addMessage("USER", input, "FAST")
-                    val openTasks = currentTasks().filter { it.status !in listOf("SUCCEEDED", "CANCELLED") }
-                    val videos = currentVideos().filter { it.stage !in listOf("PUBLISHED", "ANALYSIS") }
-                    val deals = currentSponsors().filter { it.paymentStatus != "CONFIRMED_PAID" }
-                    val items = buildList {
-                        add("Open tasks: ${openTasks.size} (${openTasks.count { it.priority == "URGENT" }} urgent)")
-                        add("Active videos in pipeline: ${videos.size}")
-                        add("Sponsors awaiting completion/payment: ${deals.size}")
-                        openTasks.firstOrNull()?.let { add("Next priority: ${it.title}") }
-                    }
-                    val reply = buildDailyGreeting()
-                    repository.addMessage("ASSISTANT", reply, "FAST", "deterministic-summary", 12L, "TIMELINE", "Live Mission Brief", "Synced from Firestore", items)
-                    _transient.value = _transient.value.copy(coreState = OpticalCoreState.VERIFIED)
-                    soundEngine.play(SoundCue.FAST_PING, profile.soundEnabled, presence)
-                    voiceEngine.speak(reply, profile.voiceEnabled, presence, lang, currentPronunciations())
-                    return@launch
-                }
-                is FastCommandResult.YouTubeSearch -> {
-                    val startMs = System.currentTimeMillis()
-                    val res = ControlActionEngine.openYouTubeSearch(appCtx, fast.query)
-                    val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
-                    _transient.value = _transient.value.copy(
-                        coreState = if (res.succeeded) OpticalCoreState.VERIFIED else OpticalCoreState.WARNING,
-                        statusBanner = if (res.succeeded) res.evidence else null,
-                        errorBanner = if (!res.succeeded) res.evidence else null,
-                    )
-                    soundEngine.play(if (res.succeeded) SoundCue.VERIFIED_OK else SoundCue.ERROR_TONE, profile.soundEnabled, presence)
-                    voiceEngine.speak(res.evidence, profile.voiceEnabled, presence, lang, currentPronunciations())
-                    val blocked = GuardianBus.emergencyHalted.value
-                    viewModelScope.launch {
-                        runCatching {
-                            repository.addMessage("USER", input, "FAST")
-                            repository.addMessage("ASSISTANT", res.evidence, "FAST", "deterministic-intent", elapsed)
-                            repository.recordTelemetry("CONTROL", "YOUTUBE_SEARCH", elapsed, if (res.succeeded) "OK" else "ERROR")
-                            repository.logAudit(
-                                "FAST_COMMAND", "YouTube search: ${fast.query}",
-                                if (blocked) PermissionDecision.BLOCKED_BY_MODE.name else PermissionDecision.ALLOWED.name,
-                                "YOUTUBE_SEARCH", res.target, if (res.succeeded) "Opened" else "Failed", res.evidence, corrId,
-                            )
-                        }
-                    }
-                    return@launch
-                }
-                is FastCommandResult.GoogleSearch -> {
-                    val startMs = System.currentTimeMillis()
-                    val res = ControlActionEngine.openGoogleSearch(appCtx, fast.query)
-                    val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
-                    _transient.value = _transient.value.copy(
-                        coreState = if (res.succeeded) OpticalCoreState.VERIFIED else OpticalCoreState.WARNING,
-                        statusBanner = if (res.succeeded) res.evidence else null,
-                        errorBanner = if (!res.succeeded) res.evidence else null,
-                    )
-                    soundEngine.play(if (res.succeeded) SoundCue.VERIFIED_OK else SoundCue.ERROR_TONE, profile.soundEnabled, presence)
-                    voiceEngine.speak(res.evidence, profile.voiceEnabled, presence, lang, currentPronunciations())
-                    val blocked = GuardianBus.emergencyHalted.value
-                    viewModelScope.launch {
-                        runCatching {
-                            repository.addMessage("USER", input, "FAST")
-                            repository.addMessage("ASSISTANT", res.evidence, "FAST", "deterministic-intent", elapsed)
-                            repository.recordTelemetry("CONTROL", "GOOGLE_SEARCH", elapsed, if (res.succeeded) "OK" else "ERROR")
-                            repository.logAudit(
-                                "FAST_COMMAND", "Google search: ${fast.query}",
-                                if (blocked) PermissionDecision.BLOCKED_BY_MODE.name else PermissionDecision.ALLOWED.name,
-                                "GOOGLE_SEARCH", res.target, if (res.succeeded) "Opened" else "Failed", res.evidence, corrId,
-                            )
-                        }
-                    }
-                    return@launch
-                }
-                is FastCommandResult.OpenApp -> {
-                    val startMs = System.currentTimeMillis()
-                    val res = ControlActionEngine.openInstalledApp(appCtx, fast.appName)
-                    val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
-                    _transient.value = _transient.value.copy(
-                        coreState = if (res.succeeded) OpticalCoreState.VERIFIED else OpticalCoreState.WARNING,
-                        statusBanner = if (res.succeeded) res.evidence else null,
-                        errorBanner = if (!res.succeeded) res.evidence else null,
-                    )
-                    soundEngine.play(if (res.succeeded) SoundCue.VERIFIED_OK else SoundCue.ERROR_TONE, profile.soundEnabled, presence)
-                    voiceEngine.speak(res.evidence, profile.voiceEnabled, presence, lang, currentPronunciations())
-                    val blocked = GuardianBus.emergencyHalted.value
-                    viewModelScope.launch {
-                        runCatching {
-                            repository.addMessage("USER", input, "FAST")
-                            repository.addMessage("ASSISTANT", res.evidence, "FAST", "deterministic-intent", elapsed)
-                            repository.recordTelemetry("CONTROL", "OPEN_APP", elapsed, if (res.succeeded) "OK" else "ERROR")
-                            repository.logAudit(
-                                "FAST_COMMAND", "Open app: ${fast.appName}",
-                                if (blocked) PermissionDecision.BLOCKED_BY_MODE.name else PermissionDecision.ALLOWED.name,
-                                "OPEN_APP", res.target, if (res.succeeded) "Opened" else "Failed", res.evidence, corrId,
-                            )
-                        }
-                    }
-                    return@launch
-                }
-                FastCommandResult.NotFastPath -> Unit
+                else -> Unit
             }
 
-            // 2. Deep or conversational Gemini path via Firebase AI Logic
-            val forceDeep = _transient.value.forceDeepMode || FastPathRouter.isDeepReasoningPrompt(input)
+            // 2. Gemini function-calling path (flash-lite by default; Deep model ONLY when Deep mode toggle is ON)
+            val forceDeep = _transient.value.forceDeepMode
             _transient.value = _transient.value.copy(
                 aiBusy = true,
                 errorBanner = null,
@@ -529,66 +427,86 @@ class MainViewModel(
 
             try {
                 val contextSummary = buildOwnerContextSnapshot(profile)
-                val reply = cortex.askCortex(
+                val loopRes = cortex.askIraWithTools(
                     userPrompt = input,
                     contextSummary = contextSummary,
                     languagePreference = lang.label,
                     forceDeep = forceDeep,
+                    toolExecutor = toolExecutor,
+                    extraDeclarations = mcpManager.asFunctionDeclarations(),
                 )
+                val card = loopRes.card
                 repository.addMessage(
                     role = "ASSISTANT",
-                    text = reply.replyText,
-                    routingPath = if (reply.isDeepPath) "DEEP" else "FAST",
-                    modelName = reply.modelUsed,
-                    latencyMs = reply.latencyMs,
-                    cardType = reply.cardType,
-                    cardTitle = reply.cardTitle,
-                    cardSubtitle = reply.cardSubtitle,
-                    cardItems = reply.cardItems,
+                    text = loopRes.replyText,
+                    routingPath = if (loopRes.isDeepPath) "DEEP" else "FAST",
+                    modelName = loopRes.modelUsed,
+                    latencyMs = loopRes.latencyMs,
+                    cardType = card?.cardType ?: "NONE",
+                    cardTitle = card?.cardTitle.orEmpty(),
+                    cardSubtitle = card?.cardSubtitle.orEmpty(),
+                    cardItems = card?.cardItems.orEmpty(),
                 )
-                repository.incrementTelemetry(reply.isDeepPath)
-                val fallbackNote = reply.fallbackReason
+                repository.incrementTelemetry(loopRes.isDeepPath)
+                val fallbackNote = loopRes.fallbackReason
+                val toolsSummary = loopRes.toolResults.joinToString(", ") { "${it.toolName}:${it.status}" }
+                    .ifBlank { "no-tool" }
                 repository.recordTelemetry(
-                    stage = if (reply.isDeepPath) "DEEP" else "FAST",
-                    modelName = reply.modelUsed,
-                    latencyMs = reply.latencyMs,
+                    stage = if (loopRes.isDeepPath) "DEEP" else "FAST",
+                    modelName = loopRes.modelUsed,
+                    latencyMs = loopRes.latencyMs,
                     outcome = if (fallbackNote != null) "FALLBACK" else "OK",
                 )
                 repository.logAudit(
-                    trigger = "CORTEX_QUERY",
+                    trigger = "IRA_TOOL_QUERY",
                     objective = input.take(140),
-                    permissionDecision = PermissionDecision.ALLOWED.name,
-                    operation = "GEMINI_INFERENCE",
-                    target = reply.modelUsed,
-                    result = if (fallbackNote != null) "Fallback in ${reply.latencyMs}ms" else "Completed in ${reply.latencyMs}ms",
-                    verificationEvidence = fallbackNote ?: "Structured JSON validated",
+                    permissionDecision = if (loopRes.pendingConfirmation != null) PermissionDecision.APPROVAL_REQUIRED.name else PermissionDecision.ALLOWED.name,
+                    operation = "GEMINI_FUNCTION_CALL",
+                    target = toolsSummary.take(180),
+                    result = if (fallbackNote != null) "Fallback in ${loopRes.latencyMs}ms" else "Completed in ${loopRes.latencyMs}ms",
+                    verificationEvidence = fallbackNote ?: toolsSummary,
                     correlationId = corrId,
                 )
+                val hasUnverified = loopRes.toolResults.any { it.status == "dispatched_unverified" || it.status == "needs_permission" || it.status == "error" }
                 _transient.value = _transient.value.copy(
                     aiBusy = false,
-                    coreState = if (fallbackNote != null) OpticalCoreState.WARNING else OpticalCoreState.VERIFIED,
-                    lastLatencyMs = reply.latencyMs,
-                    lastModelUsed = reply.modelUsed,
-                    lastSuggestedTask = reply.suggestedTaskTitle,
-                    aiStatusText = if (fallbackNote != null) {
-                        "Fallback · ${reply.modelUsed} (${reply.latencyMs}ms)"
+                    coreState = if (fallbackNote != null || loopRes.pendingConfirmation != null || hasUnverified) {
+                        OpticalCoreState.WARNING
                     } else {
-                        "Online · ${reply.modelUsed} (${reply.latencyMs}ms)"
+                        OpticalCoreState.VERIFIED
+                    },
+                    lastLatencyMs = loopRes.latencyMs,
+                    lastModelUsed = loopRes.modelUsed,
+                    pendingToolConfirmation = loopRes.pendingConfirmation,
+                    requestCalendarPermission = loopRes.needsCalendarPermission,
+                    requestNotificationAccess = loopRes.needsNotificationPermission,
+                    aiStatusText = if (fallbackNote != null) {
+                        "Fallback · ${loopRes.modelUsed} (${loopRes.latencyMs}ms)"
+                    } else {
+                        "Online · ${loopRes.modelUsed} (${loopRes.latencyMs}ms)"
                     },
                     aiError = fallbackNote,
-                    statusBanner = if (fallbackNote != null) "Answered by fallback (${reply.modelUsed}): $fallbackNote" else null,
+                    statusBanner = if (fallbackNote != null) "Answered by fallback (${loopRes.modelUsed}): $fallbackNote" else null,
                 )
-                soundEngine.play(SoundCue.VERIFIED_OK, profile.soundEnabled, presence)
-                voiceEngine.speak(reply.replyText, profile.voiceEnabled, presence, lang, currentPronunciations())
+                soundEngine.play(
+                    if (loopRes.pendingConfirmation != null) SoundCue.FAST_PING else SoundCue.VERIFIED_OK,
+                    profile.soundEnabled,
+                    presence,
+                )
+                voiceEngine.speak(loopRes.replyText, profile.voiceEnabled, presence, lang, currentPronunciations())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Cortex request failed", e)
-                val msg = e.localizedMessage ?: "AI reasoning failed. Verify App Check & connectivity."
+                Log.e(TAG, "Ira function-calling request failed", e)
+                val aiMsg = e.localizedMessage ?: "AI reasoning failed. Verify App Check & connectivity."
+                // 3. Offline fallback: keep critical YouTube/Google/App/Task intents working even if AI or App Check fails.
+                if (tryOfflineFallbackIntent(input, profile, presence, lang, corrId, aiMsg)) {
+                    return@launch
+                }
                 _transient.value = _transient.value.copy(
                     aiBusy = false,
                     coreState = OpticalCoreState.WARNING,
-                    errorBanner = msg,
+                    errorBanner = aiMsg,
                 )
                 repository.recordTelemetry(
                     stage = if (forceDeep) "DEEP" else "FAST",
@@ -598,15 +516,139 @@ class MainViewModel(
                 )
                 soundEngine.play(SoundCue.ERROR_TONE, profile.soundEnabled, presence)
                 repository.logAudit(
-                    trigger = "CORTEX_QUERY",
+                    trigger = "IRA_TOOL_QUERY",
                     objective = input.take(140),
                     permissionDecision = PermissionDecision.ALLOWED.name,
-                    operation = "GEMINI_INFERENCE",
-                    result = "Failed: ${msg.take(180)}",
+                    operation = "GEMINI_FUNCTION_CALL",
+                    result = "Failed: ${aiMsg.take(180)}",
                     correlationId = corrId,
                 )
             }
         }
+    }
+
+    private suspend fun tryOfflineFallbackIntent(
+        input: String,
+        profile: OwnerProfile,
+        presence: PresenceMode,
+        lang: VoiceLanguage,
+        corrId: String,
+        aiError: String,
+    ): Boolean {
+        val fast = FastPathRouter.classify(input)
+        val (opName, res) = when (fast) {
+            is FastCommandResult.YouTubeSearch ->
+                "YOUTUBE_SEARCH" to ControlActionEngine.openYouTubeSearch(appCtx, fast.query)
+            is FastCommandResult.GoogleSearch ->
+                "GOOGLE_SEARCH" to ControlActionEngine.openGoogleSearch(appCtx, fast.query)
+            is FastCommandResult.OpenApp ->
+                "OPEN_APP" to ControlActionEngine.openInstalledApp(appCtx, fast.appName)
+            else -> return false
+        }
+        val honestReply = if (res.succeeded) {
+            "${res.evidence} (Ran via offline fallback because Gemini failed: ${aiError.take(100)}. Cannot verify inside target app.)"
+        } else {
+            "${res.evidence} (Gemini also failed: ${aiError.take(100)})"
+        }
+        _transient.value = _transient.value.copy(
+            aiBusy = false,
+            coreState = OpticalCoreState.WARNING,
+            statusBanner = if (res.succeeded) honestReply else null,
+            errorBanner = if (!res.succeeded) honestReply else null,
+        )
+        soundEngine.play(if (res.succeeded) SoundCue.VERIFIED_OK else SoundCue.ERROR_TONE, profile.soundEnabled, presence)
+        voiceEngine.speak(res.evidence, profile.voiceEnabled, presence, lang, currentPronunciations())
+        viewModelScope.launch {
+            runCatching {
+                repository.addMessage("ASSISTANT", honestReply, "FAST", "offline-intent-fallback", 1L)
+                repository.recordTelemetry("CONTROL", opName, 1L, if (res.succeeded) "FALLBACK" else "ERROR")
+                repository.logAudit(
+                    "OFFLINE_FALLBACK", input.take(140),
+                    if (GuardianBus.emergencyHalted.value) PermissionDecision.BLOCKED_BY_MODE.name else PermissionDecision.ALLOWED.name,
+                    opName, res.target, if (res.succeeded) "Dispatched (unverified)" else "Failed", honestReply, corrId,
+                )
+            }
+        }
+        return true
+    }
+
+    fun approvePendingToolConfirmation() {
+        val pending = _transient.value.pendingToolConfirmation ?: return
+        _transient.value = _transient.value.copy(pendingToolConfirmation = null, aiBusy = true)
+        val profile = currentProfile()
+        val presence = safeEnum(profile.presenceMode, PresenceMode.NORMAL)
+        val lang = safeEnum(profile.language, VoiceLanguage.HINGLISH)
+        viewModelScope.launch {
+            val res = toolExecutor.execute(
+                toolName = pending.toolName,
+                args = pending.args,
+                callId = pending.callId,
+                confirmedByOwner = true,
+            )
+            repository.addMessage(
+                role = "ASSISTANT",
+                text = res.message,
+                routingPath = "FAST",
+                modelName = "owner-confirmed-tool",
+                latencyMs = 1L,
+                cardType = res.card?.cardType ?: "NONE",
+                cardTitle = res.card?.cardTitle.orEmpty(),
+                cardSubtitle = res.card?.cardSubtitle.orEmpty(),
+                cardItems = res.card?.cardItems.orEmpty(),
+            )
+            repository.logAudit(
+                trigger = "OWNER_CONFIRMED_TOOL",
+                objective = pending.title,
+                permissionDecision = PermissionDecision.ALLOWED.name,
+                operation = pending.toolName.uppercase(Locale.ROOT),
+                target = pending.category,
+                result = if (res.verified) "Verified" else res.status,
+                verificationEvidence = res.message,
+            )
+            _transient.value = _transient.value.copy(
+                aiBusy = false,
+                coreState = if (res.verified) OpticalCoreState.VERIFIED else OpticalCoreState.WARNING,
+                statusBanner = res.message,
+            )
+            soundEngine.play(if (res.status == "error") SoundCue.ERROR_TONE else SoundCue.VERIFIED_OK, profile.soundEnabled, presence)
+            voiceEngine.speak(res.message, profile.voiceEnabled, presence, lang, currentPronunciations())
+        }
+    }
+
+    fun declinePendingToolConfirmation() {
+        val pending = _transient.value.pendingToolConfirmation ?: return
+        _transient.value = _transient.value.copy(pendingToolConfirmation = null)
+        viewModelScope.launch {
+            val msg = "Cancelled ${pending.title.lowercase(Locale.ROOT)} — no changes were made."
+            repository.addMessage("ASSISTANT", msg, "FAST", "owner-declined", 1L)
+            repository.logAudit(
+                trigger = "OWNER_DECLINED_TOOL",
+                objective = pending.title,
+                permissionDecision = PermissionDecision.BLOCKED_BY_MODE.name,
+                operation = pending.toolName.uppercase(Locale.ROOT),
+                target = pending.category,
+                result = "Cancelled by owner",
+            )
+            _transient.value = _transient.value.copy(statusBanner = msg)
+        }
+    }
+
+    fun consumeCalendarPermissionRequest() {
+        _transient.value = _transient.value.copy(requestCalendarPermission = false)
+    }
+
+    fun onCalendarPermissionResult(granted: Boolean) {
+        _transient.value = _transient.value.copy(
+            statusBanner = if (granted) {
+                "Calendar permission granted. Ask again to read your upcoming events."
+            } else {
+                "Calendar permission denied — Ira cannot read calendar events."
+            },
+        )
+    }
+
+    fun consumeNotificationAccessRequest() {
+        _transient.value = _transient.value.copy(requestNotificationAccess = false)
     }
 
     private fun buildOwnerContextSnapshot(profile: OwnerProfile): String {
@@ -862,6 +904,7 @@ class MainViewModel(
 
     fun triggerEmergencyStop(reason: String, context: Context) {
         GuardianBus.triggerEmergencyStop(reason)
+        liveVoiceEngine.stopSession()
         voiceEngine.stopSpeaking()
         voiceEngine.stopListening()
         FloatingBubbleService.stop(context)
@@ -1062,8 +1105,13 @@ class MainViewModel(
         )
     }
 
-    // Voice controls
+    // Voice controls (Gemini Live primary + Android SpeechRecognizer/TTS fallback)
     fun toggleVoiceListening() {
+        if (liveVoiceStatus.value.isActive) {
+            liveVoiceEngine.stopSession()
+            _transient.value = _transient.value.copy(coreState = OpticalCoreState.IDLE)
+            return
+        }
         if (voiceStatus.value.listening) {
             voiceEngine.stopListening()
             _transient.value = _transient.value.copy(coreState = OpticalCoreState.IDLE)
@@ -1071,12 +1119,73 @@ class MainViewModel(
         }
         val profile = currentProfile()
         val lang = safeEnum(profile.language, VoiceLanguage.HINGLISH)
+        voiceEngine.stopSpeaking()
+
+        if (liveVoiceStatus.value.liveEnabled) {
+            _transient.value = _transient.value.copy(coreState = OpticalCoreState.LISTENING, errorBanner = null)
+            liveVoiceEngine.startSession(
+                language = lang,
+                declarations = IraToolDeclarations.allDeclarations + mcpManager.asFunctionDeclarations(),
+                executeTool = { call ->
+                    toolExecutor.execute(
+                        toolName = call.name,
+                        args = call.args,
+                        callId = call.id,
+                    )
+                },
+                onToolResultUi = { res ->
+                    if (res.pendingConfirmation != null) {
+                        _transient.value = _transient.value.copy(
+                            pendingToolConfirmation = res.pendingConfirmation,
+                            coreState = OpticalCoreState.WARNING,
+                        )
+                    }
+                    if (res.status == "needs_permission") {
+                        when (res.toolName) {
+                            "calendar_read" -> _transient.value = _transient.value.copy(requestCalendarPermission = true)
+                            "read_notifications" -> _transient.value = _transient.value.copy(requestNotificationAccess = true)
+                        }
+                    }
+                    if (res.card != null) {
+                        viewModelScope.launch {
+                            repository.addMessage(
+                                role = "ASSISTANT",
+                                text = res.message,
+                                routingPath = "LIVE",
+                                modelName = "gemini-4-live",
+                                latencyMs = 1L,
+                                cardType = res.card.cardType,
+                                cardTitle = res.card.cardTitle,
+                                cardSubtitle = res.card.cardSubtitle,
+                                cardItems = res.card.cardItems,
+                            )
+                        }
+                    }
+                },
+                onTranscriptTurn = { userText, assistantText ->
+                    viewModelScope.launch {
+                        repository.addMessage("USER", userText, "LIVE", "gemini-4-live", 1L)
+                        repository.addMessage("ASSISTANT", assistantText, "LIVE", "gemini-4-live", 1L)
+                    }
+                },
+                onFallbackToTts = { reason ->
+                    _transient.value = _transient.value.copy(
+                        statusBanner = "Gemini Live unavailable — switched to Android voice ($reason)",
+                    )
+                    startAndroidVoiceFallback(lang)
+                },
+            )
+            return
+        }
+
+        startAndroidVoiceFallback(lang)
+    }
+
+    private fun startAndroidVoiceFallback(lang: VoiceLanguage) {
         _transient.value = _transient.value.copy(coreState = OpticalCoreState.LISTENING, errorBanner = null)
         voiceEngine.startListening(
             language = lang,
-            onResult = { transcript ->
-                submitCommand(transcript)
-            },
+            onResult = { transcript -> submitCommand(transcript) },
             onError = { err ->
                 _transient.value = _transient.value.copy(
                     coreState = OpticalCoreState.WARNING,
@@ -1086,7 +1195,83 @@ class MainViewModel(
         )
     }
 
+    fun toggleLiveVoiceEnabled(enabled: Boolean) {
+        liveVoiceEngine.setLiveEnabled(enabled)
+    }
+
+    fun selectLiveVoice(voiceName: String) {
+        liveVoiceEngine.selectVoice(voiceName)
+    }
+
+    fun previewLiveVoice(voiceName: String) {
+        val profile = currentProfile()
+        val lang = safeEnum(profile.language, VoiceLanguage.HINGLISH)
+        val presence = safeEnum(profile.presenceMode, PresenceMode.NORMAL)
+        liveVoiceEngine.previewVoice(
+            voiceName = voiceName,
+            language = lang,
+            fallbackSpeak = { phrase, _ ->
+                voiceEngine.speak(
+                    text = phrase,
+                    voiceEnabled = true,
+                    presenceMode = if (presence.suppressSpeech) PresenceMode.NORMAL else presence,
+                    language = lang,
+                    dictionary = currentPronunciations(),
+                )
+            },
+        )
+    }
+
+    // MCP server management (no-login Streamable HTTP servers)
+    fun addMcpServer(name: String, url: String) {
+        viewModelScope.launch {
+            val res = mcpManager.addAndConnectServer(name, url)
+            res.fold(
+                onSuccess = { state ->
+                    _transient.value = _transient.value.copy(
+                        statusBanner = "Connected ${state.config.name} (${state.tools.size} tools).",
+                    )
+                },
+                onFailure = { err ->
+                    _transient.value = _transient.value.copy(
+                        errorBanner = "MCP error: ${err.localizedMessage ?: "Failed to connect"}",
+                    )
+                },
+            )
+        }
+    }
+
+    fun refreshMcpServer(serverId: String) {
+        viewModelScope.launch {
+            val res = mcpManager.connectServer(serverId)
+            res.fold(
+                onSuccess = { state ->
+                    _transient.value = _transient.value.copy(
+                        statusBanner = "Refreshed ${state.config.name} (${state.tools.size} tools).",
+                    )
+                },
+                onFailure = { err ->
+                    _transient.value = _transient.value.copy(
+                        errorBanner = "MCP refresh failed: ${err.localizedMessage ?: "unreachable"}",
+                    )
+                },
+            )
+        }
+    }
+
+    fun toggleMcpServer(serverId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            mcpManager.toggleServer(serverId, enabled)
+        }
+    }
+
+    fun removeMcpServer(serverId: String) {
+        mcpManager.removeServer(serverId)
+        _transient.value = _transient.value.copy(statusBanner = "MCP server removed.")
+    }
+
     fun stopAudioOutput() {
+        liveVoiceEngine.stopSession()
         voiceEngine.stopSpeaking()
         voiceEngine.stopListening()
         _transient.value = _transient.value.copy(coreState = OpticalCoreState.IDLE)
@@ -1375,6 +1560,7 @@ class MainViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        liveVoiceEngine.release()
         voiceEngine.release()
     }
 }

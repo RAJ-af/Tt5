@@ -16,7 +16,7 @@ class ItachiTileService : TileService() {
         super.onStartListening()
         qsTile?.apply {
             state = Tile.STATE_ACTIVE
-            label = "Itachi"
+            label = "Ira"
             updateTile()
         }
     }

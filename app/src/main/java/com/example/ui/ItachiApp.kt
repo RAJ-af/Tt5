@@ -37,6 +37,9 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -66,6 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -87,6 +91,7 @@ import com.example.core.safeEnum
 import com.example.data.ItachiRepository
 import com.example.data.NexusWorkspaceClient
 import com.example.data.OwnerProfile
+import com.example.phonecontrol.PhoneControlFeature
 import com.example.service.FloatingBubbleService
 import com.example.ui.components.BriefingStartupOverlay
 import com.example.ui.components.OpticalCore
@@ -97,6 +102,7 @@ import com.example.ui.screens.CreatorStudioScreen
 import com.example.ui.screens.MemoryTasksScreen
 import com.example.ui.screens.MissionHomeScreen
 import com.example.ui.screens.OnboardingScreen
+import com.example.ui.screens.PermissionsScreen
 import com.example.ui.theme.ItachiTheme
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.firebase.Firebase
@@ -195,6 +201,8 @@ private fun AuthenticatedItachiShell(
     val connectorStatesFlow by vm.connectorStates.collectAsStateWithLifecycle()
     val transient by vm.transient.collectAsStateWithLifecycle()
     val voiceStatus by vm.voiceStatus.collectAsStateWithLifecycle()
+    val liveVoiceStatus by vm.liveVoiceStatus.collectAsStateWithLifecycle()
+    val mcpServers by vm.mcpServers.collectAsStateWithLifecycle()
     val emergencyHalted by GuardianBus.emergencyHalted.collectAsStateWithLifecycle()
     val lastStopReason by GuardianBus.lastStopReason.collectAsStateWithLifecycle()
     val bubbleRunning by FloatingBubbleService.isRunning.collectAsStateWithLifecycle()
@@ -216,6 +224,19 @@ private fun AuthenticatedItachiShell(
     ) { granted ->
         permissions = GuardianBus.readPermissions(context)
         if (granted) vm.scheduleBriefingsNow(context)
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        permissions = GuardianBus.readPermissions(context)
+    }
+
+    val calendarLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        permissions = GuardianBus.readPermissions(context)
+        vm.onCalendarPermissionResult(granted)
     }
 
     val overlaySettingsLauncher = rememberLauncherForActivityResult(
@@ -278,6 +299,7 @@ private fun AuthenticatedItachiShell(
     val darkTheme = loadedProfile?.darkTheme ?: true
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var showPermissionsScreen by rememberSaveable { mutableStateOf(false) }
     val snackbarHost = remember { SnackbarHostState() }
 
     LaunchedEffect(transient.statusBanner, transient.errorBanner) {
@@ -302,8 +324,23 @@ private fun AuthenticatedItachiShell(
         }
     }
 
-    BackHandler(enabled = selectedTab != 0) {
-        selectedTab = 0
+    LaunchedEffect(transient.requestCalendarPermission) {
+        if (transient.requestCalendarPermission) {
+            vm.consumeCalendarPermissionRequest()
+            calendarLauncher.launch(Manifest.permission.READ_CALENDAR)
+        }
+    }
+
+    LaunchedEffect(transient.requestNotificationAccess) {
+        if (transient.requestNotificationAccess) {
+            vm.consumeNotificationAccessRequest()
+            PhoneControlFeature.openNotificationListenerSettings(context)
+        }
+    }
+
+    BackHandler(enabled = showPermissionsScreen || selectedTab != 0) {
+        if (showPermissionsScreen) showPermissionsScreen = false
+        else selectedTab = 0
     }
 
     ItachiTheme(darkTheme = darkTheme) {
@@ -422,7 +459,31 @@ private fun AuthenticatedItachiShell(
                     }
 
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        when (selectedTab) {
+                        if (showPermissionsScreen) {
+                            PermissionsScreen(
+                                permissions = permissions,
+                                onBack = { showPermissionsScreen = false },
+                                onRequestMic = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                                onRequestCalendar = { calendarLauncher.launch(Manifest.permission.READ_CALENDAR) },
+                                onRequestNotifications = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        vm.scheduleBriefingsNow(context)
+                                    }
+                                },
+                                onRequestOverlaySettings = {
+                                    val intent = Intent(
+                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                        Uri.parse("package:${context.packageName}"),
+                                    )
+                                    overlaySettingsLauncher.launch(intent)
+                                },
+                                onOpenNotificationAccessSettings = {
+                                    PhoneControlFeature.openNotificationListenerSettings(context)
+                                },
+                            )
+                        } else when (selectedTab) {
                             0 -> MissionHomeScreen(
                                 profile = loadedProfile,
                                 tasks = tasks,
@@ -444,7 +505,7 @@ private fun AuthenticatedItachiShell(
                                     vm.updateProfile(mapOf("presenceMode" to next.name), "Presence: ${next.label}")
                                 },
                                 onQuickAddTask = { title ->
-                                    vm.addTask(title, "Suggested by Itachi", "MEDIUM", "", false)
+                                    vm.addTask(title, "Suggested by Ira", "MEDIUM", "", false)
                                 },
                                 risks = risks,
                                 storage = transient.storageSnapshot,
@@ -454,6 +515,13 @@ private fun AuthenticatedItachiShell(
                                 onLaunchAction = { action -> vm.launchControlAction(action, context) },
                                 onEmergencyStop = { vm.triggerEmergencyStop("Owner tapped Stop", context) },
                                 emergencyHalted = emergencyHalted,
+                                liveVoiceStatus = liveVoiceStatus,
+                                connectedMcpCount = mcpServers.count { it.config.enabled && it.status == com.example.mcp.McpServerStatus.CONNECTED },
+                                onToggleDarkTheme = {
+                                    val nextDark = !loadedProfile.darkTheme
+                                    vm.updateProfile(mapOf("darkTheme" to nextDark), if (nextDark) "Dark theme enabled" else "Light theme enabled")
+                                },
+                                onOpenPermissions = { showPermissionsScreen = true },
                             )
                             1 -> CreatorStudioScreen(
                                 videos = videos,
@@ -533,6 +601,16 @@ private fun AuthenticatedItachiShell(
                                 onScheduleBriefings = { vm.scheduleBriefingsNow(context) },
                                 onTestBriefingNow = { vm.testBriefingNow(context) },
                                 onAuthorizeAndSyncWorkspace = ::startWorkspaceAuthorization,
+                                liveVoiceStatus = liveVoiceStatus,
+                                onToggleLiveVoice = vm::toggleLiveVoiceEnabled,
+                                onSelectLiveVoice = vm::selectLiveVoice,
+                                onPreviewLiveVoice = vm::previewLiveVoice,
+                                mcpServers = mcpServers,
+                                onAddMcpServer = vm::addMcpServer,
+                                onRefreshMcpServer = vm::refreshMcpServer,
+                                onToggleMcpServer = vm::toggleMcpServer,
+                                onRemoveMcpServer = vm::removeMcpServer,
+                                onOpenPermissions = { showPermissionsScreen = true },
                             )
                         }
                     }
@@ -574,6 +652,46 @@ private fun AuthenticatedItachiShell(
                         Spacer(Modifier.height(14.dp))
                     }
                 }
+            }
+
+            transient.pendingToolConfirmation?.let { pending ->
+                AlertDialog(
+                    onDismissRequest = vm::declinePendingToolConfirmation,
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Outlined.WarningAmber,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    },
+                    title = { Text(pending.title) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(pending.summary, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = "Action category: ${pending.category} (${pending.toolName})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = vm::approvePendingToolConfirmation,
+                            modifier = Modifier.testTag("ira_tool_confirm_approve_button"),
+                        ) {
+                            Text("Approve")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = vm::declinePendingToolConfirmation,
+                            modifier = Modifier.testTag("ira_tool_confirm_cancel_button"),
+                        ) {
+                            Text("Cancel")
+                        }
+                    },
+                )
             }
         }
     }
