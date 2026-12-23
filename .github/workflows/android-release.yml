@@ -49,18 +49,70 @@ jobs:
       - name: Ensure Gradle wrapper is executable
         run: chmod +x gradlew
 
-      - name: Configure optional google-services.json from secret
+      - name: Configure and validate required google-services.json
+        id: firebase
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          EXPECTED_PACKAGE: com.aistudio.itachi.vktrmx
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "WROTE_GOOGLE_SERVICES_FROM_SECRET=true" >> "$GITHUB_ENV"
+            echo "source=GitHub Secret (GOOGLE_SERVICES_JSON)" >> "$GITHUB_OUTPUT"
             echo "Wrote app/google-services.json from GOOGLE_SERVICES_JSON secret."
           elif [ -f app/google-services.json ]; then
+            echo "source=Repository (app/google-services.json)" >> "$GITHUB_OUTPUT"
             echo "Using repository app/google-services.json."
           else
-            echo "::warning::app/google-services.json not found. The build will still compile, but Google Sign-In, Firestore, and Firebase AI Logic require adding the contents of google-services.json as the GOOGLE_SERVICES_JSON GitHub repository secret."
+            echo "::error::Missing app/google-services.json. Commit app/google-services.json or set the GOOGLE_SERVICES_JSON GitHub repository secret so Firebase initializes on launch."
+            exit 1
           fi
+
+          python3 - <<'PY'
+          import json, os, sys
+
+          path = "app/google-services.json"
+          expected = os.environ["EXPECTED_PACKAGE"]
+          try:
+              with open(path, "r", encoding="utf-8") as f:
+                  data = json.load(f)
+          except Exception as exc:
+              print(f"::error::{path} is not valid JSON: {exc}")
+              sys.exit(1)
+
+          project_info = data.get("project_info") or {}
+          project_id = str(project_info.get("project_id") or "").strip()
+          if not project_id or "placeholder" in project_id.lower() or project_id == "remixed-project-id":
+              print(f"::error::{path} has a missing or placeholder project_id: {project_id!r}")
+              sys.exit(1)
+
+          clients = data.get("client") or []
+          matched = [
+              c for c in clients
+              if ((c.get("client_info") or {}).get("android_client_info") or {}).get("package_name") == expected
+          ]
+          if not matched:
+              found = [
+                  ((c.get("client_info") or {}).get("android_client_info") or {}).get("package_name")
+                  for c in clients
+              ]
+              print(f"::error::{path} does not contain package_name '{expected}' (found: {found}).")
+              sys.exit(1)
+
+          client = matched[0]
+          app_id = str((client.get("client_info") or {}).get("mobilesdk_app_id") or "").strip()
+          api_keys = client.get("api_key") or []
+          api_key = str((api_keys[0] or {}).get("current_key") or "").strip() if api_keys else ""
+          if not app_id or not api_key:
+              print(f"::error::{path} entry for '{expected}' is missing mobilesdk_app_id or api_key.")
+              sys.exit(1)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"project_id={project_id}\n")
+              out.write(f"package_name={expected}\n")
+
+          print(f"Validated {path} for package '{expected}' (project_id='{project_id}').")
+          PY
 
       - name: Configure optional .env from secrets
         env:
@@ -73,7 +125,7 @@ jobs:
             echo "No GEMINI_API_KEY secret set; Secrets Gradle Plugin will use .env.example."
           fi
 
-      - name: Prepare release signing keystore
+      - name: Prepare release signing keystore and read certificate fingerprints
         id: keystore
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -83,13 +135,16 @@ jobs:
           KEYSTORE_FILE="$RUNNER_TEMP/release-keystore.jks"
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
-            keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASSWORD" -alias upload > /dev/null
+            if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASSWORD" -alias upload > /dev/null 2>&1; then
+              echo "::error::RELEASE_KEYSTORE_BASE64 could not be opened or does not contain key alias 'upload' (required by app/build.gradle.kts)."
+              exit 1
+            fi
             {
               printf 'KEYSTORE_PATH=%s\n' "$KEYSTORE_FILE"
               printf 'STORE_PASSWORD=%s\n' "$STORE_PASSWORD"
               printf 'KEY_PASSWORD=%s\n' "$KEY_PASSWORD"
             } >> "$GITHUB_ENV"
-            echo "signing_mode=secret" >> "$GITHUB_OUTPUT"
+            echo "signing_mode=GitHub Secrets (alias: upload)" >> "$GITHUB_OUTPUT"
             echo "Verified release keystore from GitHub Secrets (alias: upload)."
           else
             TEMP_PASS="$(openssl rand -hex 24)"
@@ -109,32 +164,82 @@ jobs:
               printf 'STORE_PASSWORD=%s\n' "$TEMP_PASS"
               printf 'KEY_PASSWORD=%s\n' "$TEMP_PASS"
             } >> "$GITHUB_ENV"
-            echo "signing_mode=ephemeral" >> "$GITHUB_OUTPUT"
+            echo "signing_mode=Temporary Ephemeral Key (set RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD secrets)" >> "$GITHUB_OUTPUT"
             echo "::warning::Signing secrets (RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) are not all configured. Generated a temporary self-signed release keystore for this build. Configure those three secrets with key alias 'upload' for permanent production releases."
           fi
 
+          # Extract public Release SHA-1 and SHA-256 (never logs passwords or key material)
+          REL_PASS="${STORE_PASSWORD:-$TEMP_PASS}"
+          REL_INFO="$(keytool -list -v -keystore "$KEYSTORE_FILE" -storepass "$REL_PASS" -alias upload)"
+          REL_SHA1="$(printf '%s\n' "$REL_INFO" | awk -F': ' '/^[[:space:]]*SHA1:/ {gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2; exit}')"
+          REL_SHA256="$(printf '%s\n' "$REL_INFO" | awk -F': ' '/^[[:space:]]*SHA256:/ {gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2; exit}')"
+          echo "release_sha1=$REL_SHA1" >> "$GITHUB_OUTPUT"
+          echo "release_sha256=$REL_SHA256" >> "$GITHUB_OUTPUT"
+
+          # Extract public Debug SHA-1 and SHA-256 from debug.keystore.base64 (read-only temp copy)
+          DBG_SHA1="N/A"
+          DBG_SHA256="N/A"
+          if [ -f debug.keystore.base64 ]; then
+            DBG_TMP="$RUNNER_TEMP/debug-fingerprint.keystore"
+            tr -d '[:space:]' < debug.keystore.base64 | base64 --decode > "$DBG_TMP"
+            DBG_INFO="$(keytool -list -v -keystore "$DBG_TMP" -storepass android -alias androiddebugkey 2>/dev/null || true)"
+            DBG_SHA1="$(printf '%s\n' "$DBG_INFO" | awk -F': ' '/^[[:space:]]*SHA1:/ {gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2; exit}')"
+            DBG_SHA256="$(printf '%s\n' "$DBG_INFO" | awk -F': ' '/^[[:space:]]*SHA256:/ {gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2; exit}')"
+            rm -f "$DBG_TMP"
+          fi
+          echo "debug_sha1=${DBG_SHA1:-N/A}" >> "$GITHUB_OUTPUT"
+          echo "debug_sha256=${DBG_SHA256:-N/A}" >> "$GITHUB_OUTPUT"
+
       - name: Run unit and Robolectric tests
+        id: tests
         run: ./gradlew :app:testDebugUnitTest --stacktrace
 
       - name: Build signed release APK
+        id: build_apk
         run: ./gradlew :app:assembleRelease --stacktrace
 
-      - name: Verify release APK and signature
+      - name: Verify release APK, Firebase resources, and signature
+        id: verify
         run: |
+          GS_VALUES="app/build/generated/res/processReleaseGoogleServices/values/values.xml"
+          if [ ! -s "$GS_VALUES" ]; then
+            echo "::error::Missing generated Firebase resources at $GS_VALUES"
+            exit 1
+          fi
+          for RES_NAME in google_app_id project_id google_api_key; do
+            if ! grep -q "name=\"${RES_NAME}\"" "$GS_VALUES"; then
+              echo "::error::Generated Firebase resources missing '${RES_NAME}' in $GS_VALUES"
+              exit 1
+            fi
+          done
+          echo "google_services_verified=Verified (google_app_id, project_id, google_api_key)" >> "$GITHUB_OUTPUT"
+          if grep -q 'name="default_web_client_id"' "$GS_VALUES"; then
+            echo "google_signin_client_id=Present (default_web_client_id)" >> "$GITHUB_OUTPUT"
+          else
+            echo "google_signin_client_id=Missing (add Web OAuth client in Firebase)" >> "$GITHUB_OUTPUT"
+          fi
+
           APK_PATH="app/build/outputs/apk/release/app-release.apk"
           if [ ! -s "$APK_PATH" ]; then
             echo "::error::Expected release APK missing or empty at $APK_PATH"
             exit 1
           fi
-          ls -lh "$APK_PATH"
+          APK_SIZE="$(du -h "$APK_PATH" | cut -f1)"
+          APK_SHA256="$(sha256sum "$APK_PATH" | awk '{print $1}')"
+          echo "apk_size=$APK_SIZE" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
+
           APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n 1 || true)"
           if [ -n "$APKSIGNER" ]; then
             "$APKSIGNER" verify --print-certs "$APK_PATH"
+            echo "signature_status=Verified (apksigner passed)" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::apksigner not found; skipped signature inspection."
+            echo "signature_status=Skipped (apksigner not found)" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Upload release APK artifact
+        id: upload
         uses: actions/upload-artifact@v4
         with:
           name: itachi-release-apk
@@ -143,12 +248,109 @@ jobs:
           retention-days: 30
 
       - name: Publish GitHub Release (on v* tags)
+        id: gh_release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: app/build/outputs/apk/release/app-release.apk
           generate_release_notes: true
 
+      - name: Generate Detailed Build Summary Report
+        if: always()
+        env:
+          PROJECT_ID: ${{ steps.firebase.outputs.project_id || 'Failed / Missing' }}
+          PACKAGE_NAME: ${{ steps.firebase.outputs.package_name || 'com.aistudio.itachi.vktrmx' }}
+          FIREBASE_SOURCE: ${{ steps.firebase.outputs.source || 'Missing' }}
+          GS_STATUS: ${{ steps.verify.outputs.google_services_verified || 'Not verified' }}
+          GS_SIGNIN: ${{ steps.verify.outputs.google_signin_client_id || 'Not checked' }}
+          SIGNING_MODE: ${{ steps.keystore.outputs.signing_mode || 'Not configured' }}
+          DEBUG_SHA1: ${{ steps.keystore.outputs.debug_sha1 || 'N/A' }}
+          DEBUG_SHA256: ${{ steps.keystore.outputs.debug_sha256 || 'N/A' }}
+          RELEASE_SHA1: ${{ steps.keystore.outputs.release_sha1 || 'N/A' }}
+          RELEASE_SHA256: ${{ steps.keystore.outputs.release_sha256 || 'N/A' }}
+          APK_SIZE: ${{ steps.verify.outputs.apk_size || 'N/A' }}
+          APK_SHA256: ${{ steps.verify.outputs.apk_sha256 || 'N/A' }}
+          SIG_STATUS: ${{ steps.verify.outputs.signature_status || 'Not verified' }}
+          TESTS_OUTCOME: ${{ steps.tests.outcome }}
+          BUILD_OUTCOME: ${{ steps.build_apk.outcome }}
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url || '' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RELEASE_TAG_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ github.ref_name }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          GRADLE_VER="$(grep -oE 'gradle-[0-9.]+' gradle/wrapper/gradle-wrapper.properties | head -n 1 | sed 's/gradle-//' || echo 'unknown')"
+          APP_VER_NAME="$(grep -oE 'versionName[[:space:]]*=[[:space:]]*"[^"]+"' app/build.gradle.kts | head -n 1 | cut -d'"' -f2 || echo 'unknown')"
+          APP_VER_CODE="$(grep -oE 'versionCode[[:space:]]*=[[:space:]]*[0-9]+' app/build.gradle.kts | head -n 1 | grep -oE '[0-9]+' || echo 'unknown')"
+
+          TEST_STATS="$(python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          total = failed = errors = skipped = 0
+          for f in sorted(glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml")):
+              try:
+                  root = ET.parse(f).getroot()
+                  total += int(root.attrib.get("tests", 0))
+                  failed += int(root.attrib.get("failures", 0))
+                  errors += int(root.attrib.get("errors", 0))
+                  skipped += int(root.attrib.get("skipped", 0))
+              except Exception:
+                  pass
+          passed = max(0, total - failed - errors - skipped)
+          print(f"{total} total ({passed} passed, {failed} failed, {errors} errors, {skipped} skipped)" if total else "No XML reports found")
+          PY
+          )"
+
+          {
+            echo "## Build Android APK Summary"
+            echo ""
+            echo "### Signing Certificate Fingerprints"
+            echo ""
+            echo "| Build | SHA-1 | SHA-256 |"
+            echo "| --- | --- | --- |"
+            echo "| **Debug** | \`${DEBUG_SHA1}\` | \`${DEBUG_SHA256}\` |"
+            echo "| **Release** | \`${RELEASE_SHA1}\` | \`${RELEASE_SHA256}\` |"
+            echo ""
+            echo "> **Release Signing Source:** ${SIGNING_MODE}"
+            echo "> To enable Google Sign-In on the Release APK, add the **Release SHA-1** and **SHA-256** above to **Firebase Console → Project Settings → Your Android App (\`${PACKAGE_NAME}\`)**."
+            echo ""
+            echo "### Release APK Downloads"
+            echo ""
+            echo "| Asset | Link / Value |"
+            echo "| --- | --- |"
+            if [ -n "$ARTIFACT_URL" ]; then
+              echo "| **Release APK Artifact** | [Download itachi-release-apk](${ARTIFACT_URL}) |"
+            else
+              echo "| **Release APK Artifact** | Not uploaded (check build logs) |"
+            fi
+            if [ "$IS_TAG" = "true" ]; then
+              echo "| **GitHub Release Page** | [Open Release ${GITHUB_REF_NAME}](${RELEASE_TAG_URL}) |"
+            fi
+            echo "| **Workflow Run** | [Build #${GITHUB_RUN_NUMBER}](${RUN_URL}) |"
+            echo "| **APK Size** | ${APK_SIZE} |"
+            echo "| **APK File SHA-256** | \`${APK_SHA256}\` |"
+            echo ""
+            echo "### Build & Verification Report"
+            echo ""
+            echo "| Check | Status / Value |"
+            echo "| --- | --- |"
+            echo "| **Package Name** | \`${PACKAGE_NAME}\` |"
+            echo "| **Version** | \`${APP_VER_NAME}\` (code \`${APP_VER_CODE}\`) |"
+            echo "| **Gradle Version** | \`${GRADLE_VER}\` |"
+            echo "| **Java Version** | \`21 (Temurin)\` |"
+            echo "| **Commit / Ref** | \`${GITHUB_SHA::7}\` (\`${GITHUB_REF_NAME}\`) |"
+            echo "| **Firebase Config** | ${FIREBASE_SOURCE} (\`${PROJECT_ID}\`) |"
+            echo "| **Firebase Resources** | ${GS_STATUS} |"
+            echo "| **Google Sign-In Client ID** | ${GS_SIGNIN} |"
+            echo "| **Unit & Robolectric Tests** | ${TESTS_OUTCOME} — ${TEST_STATS} |"
+            echo "| **Release Build (\`:app:assembleRelease\`)** | ${BUILD_OUTCOME} |"
+            echo "| **Signature Verification** | ${SIG_STATUS} |"
+            echo ""
+            echo "_Report generated automatically at runtime. No passwords, base64 keys, or API secrets are printed._"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Clean up sensitive temporary files
         if: always()
-        run: rm -f "$RUNNER_TEMP/release-keystore.jks" .env
+        run: |
+          rm -f "$RUNNER_TEMP/release-keystore.jks" "$RUNNER_TEMP/debug-fingerprint.keystore" .env
+          if [ "${WROTE_GOOGLE_SERVICES_FROM_SECRET:-false}" = "true" ]; then
+            rm -f app/google-services.json
+          fi
