@@ -59,7 +59,7 @@ jobs:
           elif [ -f app/google-services.json ]; then
             echo "Using repository app/google-services.json."
           else
-            echo "::warning::app/google-services.json not found; build proceeds with MissingGoogleServicesStrategy.WARN."
+            echo "::warning::app/google-services.json not found. The build will still compile, but Google Sign-In, Firestore, and Firebase AI Logic require adding the contents of google-services.json as the GOOGLE_SERVICES_JSON GitHub repository secret."
           fi
 
       - name: Configure optional .env from secrets
