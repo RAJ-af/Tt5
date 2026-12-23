@@ -46,6 +46,13 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Cache Robolectric runtime JARs
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-sdk36-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: robolectric-sdk36-
+
       - name: Ensure Gradle wrapper is executable
         run: chmod +x gradlew
 
@@ -192,7 +199,27 @@ jobs:
 
       - name: Run unit and Robolectric tests (play & direct)
         id: tests
-        run: ./gradlew :app:testPlayDebugUnitTest :app:testDirectDebugUnitTest --stacktrace
+        run: |
+          run_test_with_retry() {
+            TASK="$1"
+            for ATTEMPT in 1 2 3; do
+              echo "Running $TASK (attempt $ATTEMPT/3)..."
+              if ./gradlew "$TASK" --stacktrace; then
+                return 0
+              fi
+              if [ "$ATTEMPT" -lt 3 ]; then
+                echo "::warning::$TASK failed on attempt $ATTEMPT (possible transient Robolectric/Maven download issue). Cleaning partial temp files and retrying in 10s..."
+                find "$HOME/.m2/repository/org/robolectric" -type f \( -name '*.tmp' -o -name '*.part' \) -delete 2>/dev/null || true
+                sleep 10
+              fi
+            done
+            echo "::error::$TASK failed after 3 attempts."
+            return 1
+          }
+
+          # Run sequentially so Play and Direct do not race while fetching the same Robolectric SDK JAR.
+          run_test_with_retry ":app:testPlayDebugUnitTest"
+          run_test_with_retry ":app:testDirectDebugUnitTest"
 
       - name: Verify Play flavor excludes AccessibilityService
         id: play_check
